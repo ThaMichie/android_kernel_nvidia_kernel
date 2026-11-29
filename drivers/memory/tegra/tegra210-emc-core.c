@@ -11,6 +11,7 @@
 #include <linux/kernel.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
+#include <linux/of_address.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
@@ -1980,6 +1981,92 @@ static void tegra210_emc_detect(struct tegra210_emc *emc)
 		emc->num_channels = 1;
 }
 
+/*
+ * Older firmware (the Pixel C's depthcharge) passes the EMC tables in a
+ * "nvidia,tegra210-emc-table" node with a reg property instead of reserved
+ * memory regions: the nominal tables, followed by the derated ones when the
+ * parent node has "has-derated-tables". They use table revision 6, which
+ * is revision 7 without ptfv_list[] (the periodic training averages). Copy
+ * them into the current layout; one DQS oscillator sample per clock change
+ * and no averaging match what the revision 6 sequence did.
+ */
+#define TEGRA210_EMC_TABLE_REV6_SIZE \
+	(sizeof(struct tegra210_emc_timing) - sizeof_field(struct tegra210_emc_timing, ptfv_list))
+#define TEGRA210_EMC_PTFV_DVFS_SAMPLES 9
+
+static int tegra210_emc_load_firmware_tables(struct tegra210_emc *emc)
+{
+	const size_t head = offsetof(struct tegra210_emc_timing, ptfv_list);
+	const size_t ptfv = sizeof_field(struct tegra210_emc_timing, ptfv_list);
+	struct tegra210_emc_timing *timings;
+	unsigned int i, total, count;
+	struct device_node *np;
+	struct resource res;
+	bool derated;
+	const u8 *src;
+	int err;
+
+	np = of_find_compatible_node(NULL, NULL, "nvidia,tegra210-emc-table");
+	if (!np)
+		return -ENODEV;
+
+	derated = np->parent && of_property_read_bool(np->parent, "has-derated-tables");
+	err = of_address_to_resource(np, 0, &res);
+	of_node_put(np);
+	if (err < 0) {
+		dev_err(emc->dev, "EMC table address not usable: %d\n", err);
+		return err;
+	}
+
+	total = resource_size(&res) / TEGRA210_EMC_TABLE_REV6_SIZE;
+	if (!total || resource_size(&res) % TEGRA210_EMC_TABLE_REV6_SIZE ||
+	    (derated && total % 2)) {
+		dev_err(emc->dev, "unexpected EMC table size %pR\n", &res);
+		return -EINVAL;
+	}
+
+	src = memremap(res.start, resource_size(&res), MEMREMAP_WB);
+	if (!src)
+		return -ENOMEM;
+
+	timings = devm_kcalloc(emc->dev, total, sizeof(*timings), GFP_KERNEL);
+	if (!timings) {
+		memunmap((void *)src);
+		return -ENOMEM;
+	}
+
+	for (i = 0; i < total; i++) {
+		const u8 *s = src + i * TEGRA210_EMC_TABLE_REV6_SIZE;
+		u8 *d = (u8 *)&timings[i];
+
+		if (*(const u32 *)s != 6) {
+			dev_err(emc->dev, "EMC table %u: revision %u, expected 6\n",
+				i, *(const u32 *)s);
+			memunmap((void *)src);
+			return -EINVAL;
+		}
+
+		memcpy(d, s, head);
+		memcpy(d + head + ptfv, s + head, TEGRA210_EMC_TABLE_REV6_SIZE - head);
+		timings[i].ptfv_list[TEGRA210_EMC_PTFV_DVFS_SAMPLES] = 1;
+		/* run with the revision 7 (r21021) clock change sequence */
+		timings[i].revision = 7;
+	}
+
+	memunmap((void *)src);
+
+	count = derated ? total / 2 : total;
+	emc->nominal = timings;
+	emc->num_timings = count;
+	if (derated)
+		emc->derated = timings + count;
+
+	dev_info(emc->dev, "%u EMC timings (revision 6%s) from firmware at %pR\n",
+		 count, derated ? ", with derated" : "", &res);
+
+	return 0;
+}
+
 static int tegra210_emc_validate_timings(struct tegra210_emc *emc,
 					 struct tegra210_emc_timing *timings,
 					 unsigned int num_timings)
@@ -2044,7 +2131,10 @@ static int tegra210_emc_probe(struct platform_device *pdev)
 	np = pdev->dev.of_node;
 
 	/* attach to the nominal and (optional) derated tables */
-	err = of_reserved_mem_device_init_by_name(emc->dev, np, "nominal");
+	if (!of_property_present(np, "memory-region"))
+		err = tegra210_emc_load_firmware_tables(emc);
+	else
+		err = of_reserved_mem_device_init_by_name(emc->dev, np, "nominal");
 	if (err < 0) {
 		dev_err(emc->dev, "failed to get nominal EMC table: %d\n", err);
 		return err;
