@@ -2297,15 +2297,20 @@ static int __maybe_unused tegra210_emc_suspend(struct device *dev)
 	struct tegra210_emc *emc = dev_get_drvdata(dev);
 	int err;
 
+	emc->resume_rate = clk_get_rate(emc->clk);
+
+	/* before the clock is locked: the OPP core has its own handle of it */
+	err = dev_pm_opp_set_rate(emc->dev, 204000000);
+	if (err < 0 || clk_get_rate(emc->clk) != 204000000)
+		dev_warn(dev, "suspending at %lu Hz instead of 204 MHz: %d\n",
+			 clk_get_rate(emc->clk), err);
+
 	err = clk_rate_exclusive_get(emc->clk);
 	if (err < 0) {
 		dev_err(emc->dev, "failed to acquire clock: %d\n", err);
 		return err;
 	}
 
-	emc->resume_rate = clk_get_rate(emc->clk);
-
-	dev_pm_opp_set_rate(emc->dev, 204000000);
 	tegra210_clk_emc_detach(emc->clk);
 
 	dev_dbg(dev, "suspending at %lu Hz\n", clk_get_rate(emc->clk));
@@ -2324,8 +2329,8 @@ static int __maybe_unused tegra210_emc_resume(struct device *dev)
 		return err;
 	}
 
-	dev_pm_opp_set_rate(emc->dev, emc->resume_rate);
 	clk_rate_exclusive_put(emc->clk);
+	dev_pm_opp_set_rate(emc->dev, emc->resume_rate);
 
 	dev_dbg(dev, "resuming at %lu Hz\n", clk_get_rate(emc->clk));
 
