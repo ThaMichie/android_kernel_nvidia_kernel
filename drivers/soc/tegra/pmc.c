@@ -1103,6 +1103,9 @@ int tegra_pmc_cpu_remove_clamping(unsigned int cpuid)
 	return tegra_powergate_remove_clamping(id);
 }
 
+/* a reboot mode for the bootloader is set in PMC_SCRATCH0 */
+static bool tegra_pmc_reboot_mode;
+
 static void tegra_pmc_program_reboot_reason(const char *cmd)
 {
 	u32 value;
@@ -1122,6 +1125,7 @@ static void tegra_pmc_program_reboot_reason(const char *cmd)
 	}
 
 	tegra_pmc_scratch_writel(pmc, value, pmc->soc->regs->scratch0);
+	tegra_pmc_reboot_mode = value & PMC_SCRATCH0_MODE_MASK;
 }
 
 static int tegra_pmc_reboot_notify(struct notifier_block *this,
@@ -1150,6 +1154,18 @@ static void tegra_pmc_restart(void)
 static int tegra_pmc_restart_handler(struct sys_off_data *data)
 {
 	tegra_pmc_restart();
+
+	return NOTIFY_DONE;
+}
+
+/*
+ * Firmware (PSCI) resets can clear PMC_SCRATCH0 and so lose the reboot mode
+ * the bootloader reads. When one is set, restart through the PMC first.
+ */
+static int tegra_pmc_mode_restart_handler(struct sys_off_data *data)
+{
+	if (tegra_pmc_reboot_mode)
+		tegra_pmc_restart();
 
 	return NOTIFY_DONE;
 }
@@ -2990,6 +3006,17 @@ static int tegra_pmc_probe(struct platform_device *pdev)
 			dev_err(&pdev->dev,
 				"unable to register reboot notifier, %d\n",
 				err);
+			return err;
+		}
+
+		err = devm_register_sys_off_handler(&pdev->dev,
+						    SYS_OFF_MODE_RESTART,
+						    SYS_OFF_PRIO_HIGH,
+						    tegra_pmc_mode_restart_handler,
+						    NULL);
+		if (err) {
+			dev_err(&pdev->dev,
+				"failed to register sys-off handler: %d\n", err);
 			return err;
 		}
 	}
