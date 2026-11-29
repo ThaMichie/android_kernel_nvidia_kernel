@@ -1830,6 +1830,7 @@
 		assigned-clock-parents = <&tegra_car TEGRA210_CLK_PLL_P>;
 		power-gpios = <&gpio TEGRA_GPIO(H, 1) GPIO_ACTIVE_HIGH>;
 		bus-width = <4>;
+		keep-power-in-suspend;
 		non-removable;
 		vqmmc-supply = <&pp1800>;
 		vmmc-supply = <&pp3300>;
