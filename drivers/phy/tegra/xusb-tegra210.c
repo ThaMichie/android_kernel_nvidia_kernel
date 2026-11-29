@@ -1924,19 +1924,25 @@ static int tegra210_usb2_phy_set_mode(struct phy *phy, enum phy_mode mode,
 	dev_dbg(&port->base.dev, "%s: mode %d", __func__, mode);
 
 	if (mode == PHY_MODE_USB_OTG) {
+		/*
+		 * The VBUS supply is only enabled in the host role (ID
+		 * grounded). Don't go by regulator_is_enabled(): it also
+		 * reports a supply that another consumer keeps on.
+		 */
+		bool host = ((padctl_readl(padctl, XUSB_PADCTL_USB2_VBUS_ID) >>
+			      XUSB_PADCTL_USB2_VBUS_ID_OVERRIDE_SHIFT) &
+			     XUSB_PADCTL_USB2_VBUS_ID_OVERRIDE_MASK) ==
+			    XUSB_PADCTL_USB2_VBUS_ID_OVERRIDE_GROUNDED;
+
 		if (submode == USB_ROLE_HOST) {
 			tegra210_xusb_padctl_id_override(padctl, true);
 
-			err = regulator_enable(port->supply);
+			if (!host)
+				err = regulator_enable(port->supply);
 		} else if (submode == USB_ROLE_DEVICE) {
 			tegra210_xusb_padctl_vbus_override(padctl, true);
 		} else if (submode == USB_ROLE_NONE) {
-			/*
-			 * When port is peripheral only or role transitions to
-			 * USB_ROLE_NONE from USB_ROLE_DEVICE, regulator is not
-			 * be enabled.
-			 */
-			if (regulator_is_enabled(port->supply))
+			if (host)
 				regulator_disable(port->supply);
 
 			tegra210_xusb_padctl_id_override(padctl, false);
