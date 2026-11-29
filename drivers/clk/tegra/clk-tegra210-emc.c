@@ -351,7 +351,9 @@ int tegra210_clk_emc_attach(struct clk *clk,
 		parent = clk_hw_get_parent_by_index(hw, src);
 		config->parent = src;
 
-		if (src == CLK_SRC_PLLM || src == CLK_SRC_PLLM_UD) {
+		/* PLL_M and PLL_MB are set to the rate a config needs */
+		if (src == CLK_SRC_PLLM || src == CLK_SRC_PLLM_UD ||
+		    src == CLK_SRC_PLLMB || src == CLK_SRC_PLLMB_UD) {
 			config->parent_rate = config->rate * (1 + div / 2);
 		} else {
 			unsigned long rate = config->rate * (1 + div / 2);
@@ -381,6 +383,9 @@ EXPORT_SYMBOL_GPL(tegra210_clk_emc_attach);
 void tegra210_clk_emc_detach(struct clk *clk)
 {
 	struct tegra210_clk_emc *emc = to_tegra210_clk_emc(__clk_get_hw(clk));
+
+	if (!emc->provider)
+		return;
 
 	module_put(emc->provider->owner);
 	emc->provider = NULL;
