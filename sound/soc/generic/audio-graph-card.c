@@ -301,6 +301,10 @@ static int graph_dai_link_of(struct simple_util_priv *priv,
 	if (ret < 0)
 		goto end;
 
+	/* convert-rate/convert-channels fix the parameters of codec2codec links */
+	graph_parse_convert(dev, cpu_ep,   &simple_priv_to_props(priv, li->link)->adata);
+	graph_parse_convert(dev, codec_ep, &simple_priv_to_props(priv, li->link)->adata);
+
 	snprintf(dai_name, sizeof(dai_name),
 		 "%s-%s", cpus->dai_name, codecs->dai_name);
 
@@ -320,6 +324,10 @@ static inline bool parse_as_dpcm_link(struct simple_util_priv *priv,
 				      struct device_node *codec_port,
 				      struct simple_util_data *adata)
 {
+	/* An explicit codec-to-codec link (e.g. codec -> amplifier) is never DPCM */
+	if (of_property_read_bool(codec_port, "codec2codec"))
+		return false;
+
 	if (priv->force_dpcm)
 		return true;
 
