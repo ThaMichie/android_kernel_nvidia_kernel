@@ -244,6 +244,13 @@ nvkm_acr_oneinit(struct nvkm_subdev *subdev)
 			wpr_size = acr->wpr_fw->size;
 		}
 
+		/* The owning engine may have failed to load (e.g. missing firmware). */
+		if (!lsfw->falcon || !lsfw->falcon->func) {
+			nvkm_error(subdev, "%s falcon unavailable\n",
+				   nvkm_acr_lsf_id(lsfw->id));
+			return -ENODEV;
+		}
+
 		/* Ensure we've fetched falcon configuration. */
 		ret = nvkm_falcon_get(lsfw->falcon, subdev);
 		if (ret)
