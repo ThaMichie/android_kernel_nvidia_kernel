@@ -105,7 +105,8 @@ static struct cros_ec_command *alloc_lightbar_cmd_msg(struct cros_ec_dev *ec)
 	 * Can be set smaller to optimize transfer,
 	 * larger when sending large light sequences.
 	 */
-	msg->outsize = sizeof(struct ec_params_lightbar);
+	msg->outsize = min_t(u16, sizeof(struct ec_params_lightbar),
+			     ec->ec_dev->max_request);
 	msg->insize = sizeof(struct ec_response_lightbar);
 
 	return msg;

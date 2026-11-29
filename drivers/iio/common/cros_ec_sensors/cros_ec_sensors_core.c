@@ -270,7 +270,7 @@ int cros_ec_sensors_core_init(struct platform_device *pdev,
 	/* Set up the host command structure. */
 	state->msg->version = fls(ver_mask) - 1;
 	state->msg->command = EC_CMD_MOTION_SENSE_CMD + ec->cmd_offset;
-	state->msg->outsize = sizeof(struct ec_params_motion_sense);
+	state->msg->outsize = cros_ec_motion_sense_outsize(ec->ec_dev);
 
 	indio_dev->name = pdev->name;
 

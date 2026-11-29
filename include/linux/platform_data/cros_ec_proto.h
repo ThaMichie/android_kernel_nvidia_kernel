@@ -275,6 +275,21 @@ bool cros_ec_check_features(struct cros_ec_dev *ec, int feature);
 
 int cros_ec_get_sensor_count(struct cros_ec_dev *ec);
 
+/**
+ * cros_ec_motion_sense_outsize() - Request size for EC_CMD_MOTION_SENSE_CMD.
+ * @ec_dev: EC device.
+ *
+ * struct ec_params_motion_sense is a union that has grown larger than the
+ * maximum request some ECs accept (e.g. 120 bytes on the Pixel C), while each
+ * sub-command only uses a few bytes of it. Never send more than the EC accepts.
+ *
+ * Return: size in bytes to use as cros_ec_command.outsize.
+ */
+static inline u16 cros_ec_motion_sense_outsize(const struct cros_ec_device *ec_dev)
+{
+	return min_t(u16, sizeof(struct ec_params_motion_sense), ec_dev->max_request);
+}
+
 int cros_ec_cmd(struct cros_ec_device *ec_dev, unsigned int version, int command, const void *outdata,
 		    size_t outsize, void *indata, size_t insize);
 

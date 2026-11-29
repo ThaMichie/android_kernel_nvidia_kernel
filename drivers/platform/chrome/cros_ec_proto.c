@@ -1086,7 +1086,7 @@ int cros_ec_get_sensor_count(struct cros_ec_dev *ec)
 
 	msg->version = 1;
 	msg->command = EC_CMD_MOTION_SENSE_CMD + ec->cmd_offset;
-	msg->outsize = sizeof(*params);
+	msg->outsize = cros_ec_motion_sense_outsize(ec_dev);
 	msg->insize = sizeof(*resp);
 
 	params = (struct ec_params_motion_sense *)msg->data;

@@ -139,7 +139,7 @@ int cros_ec_sensorhub_ring_fifo_enable(struct cros_ec_sensorhub *sensorhub,
 	sensorhub->params->cmd = MOTIONSENSE_CMD_FIFO_INT_ENABLE;
 	sensorhub->params->fifo_int_enable.enable = on;
 
-	sensorhub->msg->outsize = sizeof(struct ec_params_motion_sense);
+	sensorhub->msg->outsize = cros_ec_motion_sense_outsize(sensorhub->ec->ec_dev);
 	sensorhub->msg->insize = sizeof(struct ec_response_motion_sense);
 
 	ret = cros_ec_cmd_xfer_status(sensorhub->ec->ec_dev, sensorhub->msg);
@@ -148,6 +148,18 @@ int cros_ec_sensorhub_ring_fifo_enable(struct cros_ec_sensorhub *sensorhub,
 	/* We expect to receive a payload of 4 bytes, ignore. */
 	if (ret > 0)
 		ret = 0;
+
+	/*
+	 * Older EC firmware has no FIFO_INT_ENABLE and always raises FIFO
+	 * interrupts. Treat "not supported" as done, on probe as well as on
+	 * suspend/resume, where an error would abort system suspend.
+	 */
+	if (ret == -EINVAL || ret == -EOPNOTSUPP) {
+		dev_warn_once(sensorhub->dev,
+			      "EC does not support FIFO_INT_ENABLE (%d), assuming always enabled\n",
+			      ret);
+		ret = 0;
+	}
 
 	return ret;
 }
@@ -937,7 +949,7 @@ static void cros_ec_sensorhub_ring_handler(struct cros_ec_sensorhub *sensorhub)
 		sensorhub->params->fifo_read.max_data_vector =
 			fifo_info->count - i;
 		sensorhub->msg->outsize =
-			sizeof(struct ec_params_motion_sense);
+			cros_ec_motion_sense_outsize(sensorhub->ec->ec_dev);
 		sensorhub->msg->insize =
 			sizeof(sensorhub->resp->fifo_read) +
 			sensorhub->params->fifo_read.max_data_vector *
