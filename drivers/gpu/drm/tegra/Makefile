@@ -26,6 +26,7 @@ tegra-drm-y := \
 	vic.o \
 	nvdec.o \
 	nvjpg.o \
+	nvenc.o \
 	riscv.o
 
 tegra-drm-y += trace.o
