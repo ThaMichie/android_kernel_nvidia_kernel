@@ -61,7 +61,7 @@ static int cros_ec_sensorhub_register(struct device *dev,
 
 	msg->version = 1;
 	msg->insize = sizeof(struct ec_response_motion_sense);
-	msg->outsize = sizeof(struct ec_params_motion_sense);
+	msg->outsize = cros_ec_motion_sense_outsize(ec->ec_dev);
 
 	for (i = 0; i < sensorhub->sensor_num; i++) {
 		sensorhub->params->cmd = MOTIONSENSE_CMD_INFO;
