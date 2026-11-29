@@ -45,6 +45,14 @@ int tegra_fb_get_tiling(struct drm_framebuffer *framebuffer,
 			tiling->sector_layout = TEGRA_BO_SECTOR_LAYOUT_GPU;
 
 		modifier &= ~DRM_FORMAT_MOD_NVIDIA_SECTOR_LAYOUT;
+
+		/*
+		 * The 16Bx2 modifiers below have page kind 0, which stands for
+		 * the generic kind 0xfe: accept that spelling as well (it is
+		 * the one GPU drivers such as nouveau use).
+		 */
+		if ((modifier & 0x10) && ((modifier >> 12) & 0xff) == 0xfe)
+			modifier &= ~(0xffULL << 12);
 	}
 
 	switch (modifier) {
