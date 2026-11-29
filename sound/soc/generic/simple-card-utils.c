@@ -276,6 +276,9 @@ int simple_util_parse_clk(struct device *dev,
 		node, "system-clock-fixed");
 	if (!IS_ERR(clk)) {
 		simple_dai->sysclk = clk_get_rate(clk);
+		/* Nominal rate wins: PLLs rarely hit audio rates exactly */
+		if (!of_property_read_u32(node, "system-clock-frequency", &val))
+			simple_dai->sysclk = val;
 
 		simple_dai->clk = clk;
 	} else if (!of_property_read_u32(node, "system-clock-frequency", &val)) {
@@ -644,6 +647,17 @@ static int simple_init_for_codec2codec(struct simple_util_priv *priv,
 	c2c_params->rate_max		= hw.rate_max;
 	c2c_params->channels_min	= hw.channels_min;
 	c2c_params->channels_max	= hw.channels_max;
+
+	/* A fixed configuration requested by convert-rate/convert-channels */
+	if (dai_props->adata.convert_rate) {
+		c2c_params->rate_min = dai_props->adata.convert_rate;
+		c2c_params->rate_max = dai_props->adata.convert_rate;
+		c2c_params->rates = snd_pcm_rate_to_rate_bit(dai_props->adata.convert_rate);
+	}
+	if (dai_props->adata.convert_channels) {
+		c2c_params->channels_min = dai_props->adata.convert_channels;
+		c2c_params->channels_max = dai_props->adata.convert_channels;
+	}
 
 	dai_link->c2c_params		= c2c_params;
 	dai_link->num_c2c_params	= 1;
