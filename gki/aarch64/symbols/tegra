@@ -11,12 +11,15 @@
   __arch_copy_from_user
   __arch_copy_to_user
   arm64_use_ng_mappings
+  autoremove_wake_function
   backlight_device_register
   backlight_device_unregister
   bcmp
   __bitmap_and
   bitmap_free
   bitmap_zalloc
+  blocking_notifier_chain_register
+  blocking_notifier_chain_unregister
   bpf_trace_run1
   bpf_trace_run2
   bpf_trace_run3
@@ -78,11 +81,13 @@
   csum_partial
   _ctype
   debugfs_change_name
+  debugfs_create_blob
   debugfs_create_bool
   debugfs_create_devm_seqfile
   debugfs_create_dir
   debugfs_create_file_full
   debugfs_remove
+  default_llseek
   delayed_work_timer_fn
   destroy_workqueue
   dev_addr_mod
@@ -117,12 +122,16 @@
   dev_kfree_skb_irq_reason
   __devm_add_action
   devm_alloc_etherdev_mqs
+  devm_backlight_device_register
   devm_clk_bulk_get
   devm_clk_bulk_get_all
   devm_clk_get
   devm_clk_get_optional
   devm_clk_get_optional_enabled
   devm_devfreq_add_device
+  __devm_drm_panel_alloc
+  devm_extcon_dev_allocate
+  devm_extcon_dev_register
   devm_free_irq
   devm_fwnode_gpiod_get_index
   devm_get_clk_from_child
@@ -130,6 +139,8 @@
   devm_gpiod_get
   devm_gpiod_get_optional
   devm_i2c_new_dummy_device
+  devm_iio_device_alloc
+  __devm_iio_device_register
   devm_ioremap
   devm_ioremap_resource
   devm_kasprintf
@@ -161,14 +172,18 @@
   devm_request_threaded_irq
   __devm_reset_control_bulk_get
   __devm_reset_control_get
+  devm_rtc_allocate_device
+  __devm_rtc_register_device
   devm_snd_soc_register_component
   devm_tegra_core_dev_init_opp_table
   devm_tegra_memory_controller_get
+  devm_thermal_of_cooling_device_register
   devm_thermal_of_zone_register
   devm_usb_get_phy_by_node
   _dev_notice
   dev_pm_domain_attach_by_name
   dev_pm_domain_detach
+  dev_pm_opp_clear_config
   dev_pm_opp_disable
   dev_pm_opp_enable
   dev_pm_opp_find_freq_ceil
@@ -179,6 +194,8 @@
   dev_pm_opp_of_find_icc_paths
   dev_pm_opp_of_get_opp_desc_node
   dev_pm_opp_put
+  dev_pm_opp_remove_all_dynamic
+  dev_pm_opp_set_config
   dev_pm_opp_set_opp
   dev_pm_opp_set_rate
   dev_pm_opp_set_sharing_cpus
@@ -329,7 +346,9 @@
   drm_object_attach_property
   drm_object_property_set_value
   drm_open
+  drm_panel_add
   drm_panel_disable
+  drm_panel_remove
   drm_panel_unprepare
   drm_plane_cleanup
   drm_plane_create_zpos_immutable_property
@@ -426,6 +445,7 @@
   i2c_get_match_data
   i2c_put_adapter
   i2c_register_driver
+  i2c_smbus_read_byte
   i2c_smbus_read_byte_data
   i2c_smbus_read_i2c_block_data
   i2c_smbus_write_byte_data
@@ -444,6 +464,9 @@
   idr_remove
   iio_device_attach_buffer
   iio_device_id
+  iio_get_time_ns
+  iio_push_to_buffers
+  iio_trigger_notify_done
   init_iova_domain
   __init_swait_queue_head
   init_wait_entry
@@ -466,10 +489,13 @@
   __irq_apply_affinity_hint
   irq_chip_set_type_parent
   irq_chip_set_wake_parent
+  irq_domain_instantiate
   irq_find_matching_fwspec
   irq_get_irq_data
   irq_modify_status
   __irq_resolve_mapping
+  irq_set_chip
+  irq_set_chip_data
   irq_set_irq_wake
   is_vmalloc_addr
   jiffies
@@ -497,6 +523,7 @@
   kstrtoint
   kstrtoll
   kstrtouint
+  kstrtoull
   ktime_get
   ktime_get_coarse_with_offset
   ktime_get_mono_fast_ns
@@ -530,6 +557,10 @@
   memmove
   memset
   memstart_addr
+  mipi_dsi_attach
+  mipi_dsi_detach
+  mipi_dsi_driver_register_full
+  mipi_dsi_driver_unregister
   mod_delayed_work_on
   mod_timer
   __module_get
@@ -576,6 +607,7 @@
   of_device_is_compatible
   of_dma_controller_free
   of_dma_controller_register
+  of_find_compatible_node
   of_find_device_by_node
   of_find_matching_node_and_match
   of_find_property
@@ -605,6 +637,7 @@
   of_property_read_string_helper
   of_property_read_u32_index
   of_property_read_variable_u32_array
+  of_property_read_variable_u8_array
   param_ops_bool
   param_ops_charp
   param_ops_int
@@ -745,6 +778,7 @@
   regmap_bulk_write
   __regmap_init
   regmap_read
+  regmap_register_patch
   regmap_update_bits_base
   regmap_write
   regulator_bulk_disable
@@ -778,6 +812,8 @@
   reset_control_deassert
   reset_control_reset
   round_jiffies_relative
+  rtc_time64_to_tm
+  rtc_tm_to_time64
   rtc_update_irq
   rtnl_is_locked
   rtnl_lock
@@ -797,6 +833,7 @@
   sg_init_table
   __sg_page_iter_start
   simple_open
+  simple_read_from_buffer
   simple_strtoul
   single_open
   single_release
@@ -828,15 +865,27 @@
   snd_pcm_format_width
   snd_pcm_hw_constraint_minmax
   snd_pcm_hw_constraint_step
+  snd_pcm_period_elapsed
   snd_pcm_set_managed_buffer_all
   snd_soc_add_component_controls
   snd_soc_component_read
+  snd_soc_dapm_disable_pin
+  snd_soc_dapm_force_bias_level
+  snd_soc_dapm_force_enable_pin
+  snd_soc_dapm_get_bias_level
+  snd_soc_dapm_get_enum_double
   snd_soc_dapm_get_volsw
+  snd_soc_dapm_put_enum_double
   snd_soc_dapm_put_volsw
+  snd_soc_dapm_sync
   snd_soc_dapm_to_component
+  snd_soc_get_volsw
   snd_soc_info_enum_double
   snd_soc_info_volsw
+  snd_soc_jack_report
+  snd_soc_params_to_frame_size
   snd_soc_pm_ops
+  snd_soc_put_volsw
   snd_soc_ret
   snprintf
   sort
@@ -907,6 +956,7 @@
   __tracepoint_rwmmio_read
   __tracepoint_rwmmio_write
   __tracepoint_sched_set_state_tp
+  trace_print_symbols_seq
   trace_raw_output_prep
   __trace_set_current_state
   __trace_trigger_soft_disabled
@@ -978,7 +1028,6 @@
   i2c_smbus_write_i2c_block_data
   of_find_mipi_dsi_host_by_node
   of_graph_get_remote_node
-  of_property_read_variable_u8_array
 
 # required by arm_smmu.ko
   alloc_io_pgtable_ops
@@ -1001,8 +1050,6 @@
   tegra_mc_probe_device
 
 # required by bq24190_charger.ko
-  devm_extcon_dev_allocate
-  devm_extcon_dev_register
   extcon_set_state_sync
   kstrtou8
   power_supply_get_property_from_supplier
@@ -1021,7 +1068,6 @@
   irq_create_of_mapping
   kernel_sigaction
   kstrtou8_from_user
-  kstrtoull
   kthread_create_on_node
   kthread_should_stop
   kthread_stop
@@ -1080,7 +1126,6 @@
   btbcm_set_bdaddr
   btbcm_setup_apple
   btbcm_setup_patchram
-  default_llseek
   device_wakeup_disable
   gpiod_put
   hci_alloc_dev_priv
@@ -1096,7 +1141,6 @@
   of_irq_get_byname
   of_property_read_variable_u16_array
   pm_system_wakeup
-  simple_read_from_buffer
   usb_anchor_urb
   usb_bulk_msg
   usb_disable_autosuspend
@@ -1168,7 +1212,6 @@
   cpufreq_boost_set_sw
   cpufreq_generic_get
   cpufreq_generic_suspend
-  dev_pm_opp_clear_config
   dev_pm_opp_free_cpufreq_table
   dev_pm_opp_get_max_transition_latency
   dev_pm_opp_get_sharing_cpus
@@ -1177,7 +1220,6 @@
   dev_pm_opp_of_cpumask_add_table
   dev_pm_opp_of_get_sharing_cpus
   dev_pm_opp_of_register_em
-  dev_pm_opp_set_config
   nr_cpu_ids
 
 # required by cqhci.ko
@@ -1185,11 +1227,40 @@
   dmam_free_coherent
   mmc_cqe_request_done
 
+# required by cros-ec-sensors-core.ko
+  iio_device_claim_buffer_mode
+  iio_device_get_clock
+  iio_device_release_buffer_mode
+  iio_device_set_clock
+  iio_str_to_fixpoint
+
+# required by cros_ec.ko
+  blocking_notifier_call_chain
+  __init_rwsem
+
+# required by cros_ec_chardev.ko
+  do_wait_intr
+  misc_deregister
+  misc_register
+  nonseekable_open
+  __wake_up_locked
+
+# required by cros_ec_debugfs.ko
+  debugfs_create_u16
+  debugfs_create_x32
+  stream_open
+
+# required by cros_ec_dev.ko
+  mfd_add_devices
+  mfd_remove_devices
+
+# required by cros_ec_sysfs.ko
+  kstrtou16
+
 # required by drm_display_helper.ko
   cec_s_conn_info
   cec_s_phys_addr
   cec_transmit_done_ts
-  devm_backlight_device_register
   drm_atomic_get_connector_state
   drm_atomic_get_new_private_obj_state
   drm_atomic_get_old_private_obj_state
@@ -1250,6 +1321,12 @@
   devm_clk_bulk_get_all_enabled
   of_fwnode_ops
 
+# required by extcon-usbc-cros-ec.ko
+  extcon_set_property
+  extcon_set_property_capability
+  extcon_set_state
+  extcon_sync
+
 # required by gpio-pca953x.ko
   __bitmap_complement
   __bitmap_or
@@ -1272,7 +1349,6 @@
   gpiochip_add_pingroup_range
   gpiochip_generic_free
   gpiochip_generic_request
-  of_find_compatible_node
   of_pinctrl_get
 
 # required by gpu-sched.ko
@@ -1328,6 +1404,18 @@
   register_chrdev_region
   unregister_chrdev_region
 
+# required by i2c-hid.ko
+  drm_is_panel_follower
+  drm_panel_add_follower
+  drm_panel_remove_follower
+  hid_add_device
+  hid_allocate_device
+  hid_destroy_device
+  hid_driver_reset_resume
+  hid_driver_suspend
+  hid_parse_report
+  hid_safe_input_report
+
 # required by i2c-mux.ko
   __i2c_smbus_xfer
   __i2c_transfer
@@ -1355,21 +1443,16 @@
   device_get_named_child_node
 
 # required by inv-mpu6050.ko
-  devm_iio_device_alloc
-  __devm_iio_device_register
   __devm_iio_trigger_alloc
   devm_iio_trigger_register
   iio_buffer_enabled
   __iio_device_claim_direct
   __iio_device_release_direct
-  iio_get_time_ns
   iio_pollfunc_store_time
   iio_push_event
-  iio_push_to_buffers
   iio_read_const_attr
   iio_read_mount_matrix
   iio_show_mount_matrix
-  iio_trigger_notify_done
   iio_trigger_poll_nested
   regmap_get_device
   regmap_noinc_read
@@ -1422,7 +1505,6 @@
   async_synchronize_cookie
   attribute_container_register
   attribute_container_unregister
-  autoremove_wake_function
   blk_abort_request
   cancel_work
   device_link_remove
@@ -1466,7 +1548,6 @@
   strim
   system_entering_hibernation
   system_highpri_wq
-  trace_print_symbols_seq
   trace_seq_printf
   trace_seq_putc
   transport_add_device
@@ -1479,7 +1560,6 @@
   vscnprintf
 
 # required by lm90.ko
-  i2c_smbus_read_byte
   i2c_smbus_read_word_data
 
 # required by mac80211.ko
@@ -1606,10 +1686,10 @@
 # required by nouveau.ko
   component_add
   component_del
-  debugfs_create_blob
   debugfs_lookup
   devfreq_resume_device
   devfreq_suspend_device
+  devm_devfreq_remove_device
   dev_pm_opp_add_dynamic
   dma_alloc_pages
   dma_fence_free
@@ -1782,23 +1862,30 @@
   of_n_addr_cells
   of_n_size_cells
 
+# required by panel-jdi-lpm102a188a.ko
+  devm_of_find_backlight
+  mipi_dsi_dcs_enter_sleep_mode_multi
+  mipi_dsi_dcs_exit_sleep_mode_multi
+  mipi_dsi_dcs_set_column_address_multi
+  mipi_dsi_dcs_set_display_off_multi
+  mipi_dsi_dcs_set_display_on_multi
+  mipi_dsi_dcs_set_page_address_multi
+  mipi_dsi_dcs_set_pixel_format_multi
+  mipi_dsi_dcs_set_tear_on_multi
+  mipi_dsi_dcs_set_tear_scanline_multi
+  mipi_dsi_dual_generic_write_multi
+  of_find_mipi_dsi_device_by_node
+
 # required by panel-simple.ko
-  __devm_drm_panel_alloc
   drm_bus_flags_from_videomode
   drm_connector_set_panel_orientation
   drm_display_info_set_bus_formats
   drm_display_mode_from_videomode
   drm_mode_create
   drm_of_lvds_get_data_mapping
-  drm_panel_add
   drm_panel_of_backlight
-  drm_panel_remove
   i2c_find_adapter_by_fwnode
-  mipi_dsi_attach
   mipi_dsi_bus_type
-  mipi_dsi_detach
-  mipi_dsi_driver_register_full
-  mipi_dsi_driver_unregister
   of_drm_get_panel_orientation
   of_get_display_timing
   videomode_from_timing
@@ -1900,9 +1987,6 @@
 
 # required by pinctrl-max77620.ko
   pinctrl_utils_free_map
-
-# required by pwm-fan.ko
-  devm_thermal_of_cooling_device_register
 
 # required by pwm-regulator.ko
   pwm_adjust_config
@@ -2028,12 +2112,6 @@
   regmap_del_irq_chip
   regmap_irq_get_virq
 
-# required by rtc-tegra.ko
-  devm_rtc_allocate_device
-  __devm_rtc_register_device
-  rtc_time64_to_tm
-  rtc_tm_to_time64
-
 # required by rtw88_core.ko
   _bcd2bin
 
@@ -2138,7 +2216,6 @@
   snd_pcm_hw_constraint_integer
   snd_pcm_hw_limit_rates
   snd_pcm_new
-  snd_pcm_period_elapsed
   snd_pcm_set_ops
   snd_pcm_std_chmaps
   snd_pcm_suspend_all
@@ -2182,24 +2259,42 @@
   snd_soc_of_parse_node_prefix
   snd_soc_of_parse_tdm_slot
 
+# required by snd-soc-nau8825.ko
+  down_timeout
+  down_trylock
+  intlog10
+  regmap_raw_read
+  regmap_raw_write
+  snd_soc_bytes_info_ext
+  snd_soc_get_enum_double
+  snd_soc_params_to_bclk
+  snd_soc_put_enum_double
+  up
+
 # required by snd-soc-rt5659.ko
   snd_soc_component_update_bits
   snd_soc_component_write
-  snd_soc_dapm_disable_pin
-  snd_soc_dapm_force_enable_pin
-  snd_soc_dapm_get_enum_double
   snd_soc_dapm_new_controls
-  snd_soc_dapm_put_enum_double
-  snd_soc_dapm_sync
-  snd_soc_get_volsw
-  snd_soc_jack_report
-  snd_soc_params_to_frame_size
-  snd_soc_put_volsw
+
+# required by snd-soc-rt5677-spi.ko
+  snd_soc_rtdcom_lookup
+  __spi_register_driver
+  spi_sync
+
+# required by snd-soc-rt5677.ko
+  device_property_read_u8_array
+  __devm_regmap_init
+  gpiochip_add_data_with_key
+  gpiochip_remove
+  irq_create_mapping_affinity
+  irq_domain_xlate_twocell
+  snd_soc_dapm_add_routes
 
 # required by snd-soc-simple-card-utils.ko
   devm_kvasprintf
   of_graph_get_endpoint_count
   of_graph_get_next_port
+  snd_pcm_rate_to_rate_bit
   snd_soc_card_jack_new
   snd_soc_card_jack_new_pins
   snd_soc_component_get_jack_type
@@ -2496,9 +2591,6 @@
   __xa_insert
 
 # required by tegra-soctherm.ko
-  irq_domain_instantiate
-  irq_set_chip
-  irq_set_chip_data
   thermal_of_cooling_device_register
   thermal_trip_is_bound_to_cdev
   thermal_zone_for_each_trip
@@ -2528,12 +2620,41 @@
   cpufreq_cpu_put
 
 # required by tegra194-cpufreq.ko
-  dev_pm_opp_remove_all_dynamic
   on_each_cpu_cond_mask
   smp_call_function_single
 
 # required by tegra210-adma.ko
   irq_dispose_mapping
+
+# required by tegra210-emc.ko
+  clk_rate_exclusive_get
+  clk_rate_exclusive_put
+  clk_set_rate_range
+  debugfs_attr_read
+  debugfs_attr_write
+  dev_pm_opp_of_add_table
+  dev_pm_opp_of_remove_table
+  icc_link_create
+  icc_node_add
+  icc_node_create
+  icc_nodes_remove
+  icc_provider_init
+  icc_provider_register
+  icc_sync_state
+  memremap
+  memunmap
+  of_reserved_mem_device_init_by_name
+  of_reserved_mem_device_release
+  simple_attr_open
+  simple_attr_release
+  tegra210_clk_emc_attach
+  tegra210_clk_emc_detach
+  tegra210_clk_emc_dll_enable
+  tegra210_clk_emc_dll_update_setting
+  tegra210_clk_emc_update_setting
+  tegra_emc_rate_requests_init
+  tegra_emc_set_max_rate
+  tegra_emc_set_min_rate
 
 # required by tegra30-devfreq.ko
   clk_notifier_register
