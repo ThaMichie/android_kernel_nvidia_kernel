@@ -7,7 +7,9 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/input.h>
 #include <sound/graph_card.h>
+#include <sound/jack.h>
 #include <sound/pcm_params.h>
 #include <sound/soc-dai.h>
 
@@ -34,6 +36,7 @@ enum srate_type {
 
 struct tegra_audio_priv {
 	struct simple_util_priv simple;
+	struct snd_soc_jack jack;
 	struct clk *clk_plla_out0;
 	struct clk *clk_plla;
 };
@@ -190,6 +193,52 @@ static int tegra_audio_graph_card_probe(struct snd_soc_card *card)
 	return graph_util_card_probe(card);
 }
 
+/*
+ * Codecs that detect the jack themselves (headphone/headset insertion and
+ * buttons) report it to a jack they are given with set_jack(). The DT names
+ * that codec with "nvidia,jack-codec"; set up a headset jack for it once all
+ * components are probed.
+ */
+static int tegra_audio_graph_card_late_probe(struct snd_soc_card *card)
+{
+	struct simple_util_priv *simple = snd_soc_card_get_drvdata(card);
+	struct tegra_audio_priv *priv = simple_to_tegra_priv(simple);
+	struct snd_soc_component *component;
+	struct device_node *np;
+	int err = 0;
+
+	np = of_parse_phandle(card->dev->of_node, "nvidia,jack-codec", 0);
+	if (!np)
+		return 0;
+
+	for_each_card_components(card, component) {
+		if (component->dev->of_node != np)
+			continue;
+
+		err = snd_soc_card_jack_new(card, "Headset Jack",
+					    SND_JACK_HEADSET | SND_JACK_BTN_0 |
+					    SND_JACK_BTN_1 | SND_JACK_BTN_2 |
+					    SND_JACK_BTN_3, &priv->jack);
+		if (err < 0)
+			break;
+
+		snd_jack_set_key(priv->jack.jack, SND_JACK_BTN_0, KEY_PLAYPAUSE);
+		snd_jack_set_key(priv->jack.jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
+		snd_jack_set_key(priv->jack.jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
+		snd_jack_set_key(priv->jack.jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
+
+		err = snd_soc_component_set_jack(component, &priv->jack, NULL);
+		if (err < 0)
+			dev_err(card->dev, "failed to set up the %s jack: %d\n",
+				component->name, err);
+		break;
+	}
+
+	of_node_put(np);
+
+	return err;
+}
+
 static int tegra_audio_graph_probe(struct platform_device *pdev)
 {
 	struct tegra_audio_priv *priv;
@@ -204,6 +253,7 @@ static int tegra_audio_graph_probe(struct platform_device *pdev)
 	card->driver_name = "tegra-ape";
 
 	card->probe = tegra_audio_graph_card_probe;
+	card->late_probe = tegra_audio_graph_card_late_probe;
 
 	/* audio_graph_parse_of() depends on below */
 	card->component_chaining = 1;
