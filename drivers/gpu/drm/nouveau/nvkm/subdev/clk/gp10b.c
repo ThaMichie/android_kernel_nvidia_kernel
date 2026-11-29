@@ -141,9 +141,16 @@ gp10b_pstates[] = {
 	},
 };
 
+static void
+gp10b_clk_dtor(struct nvkm_clk *base)
+{
+	gk20a_devfreq_fini(base, &gp10b_clk(base)->devfreq);
+}
+
 static const struct nvkm_clk_func
 gp10b_clk = {
 	.init = gp10b_clk_init,
+	.dtor = gp10b_clk_dtor,
 	.read = gp10b_clk_read,
 	.calc = gp10b_clk_calc,
 	.prog = gp10b_clk_prog,

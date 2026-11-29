@@ -268,6 +268,10 @@ int gk20a_devfreq_init(struct nvkm_clk *base, struct gk20a_devfreq **gdevfreq)
 	struct gk20a_devfreq *new_gdevfreq;
 	int i;
 
+	/* Already registered: the clk init runs again on resume. */
+	if (*gdevfreq)
+		return 0;
+
 	new_gdevfreq = drmm_kzalloc(drm->dev, sizeof(struct gk20a_devfreq), GFP_KERNEL);
 	if (!new_gdevfreq)
 		return -ENOMEM;
@@ -317,4 +321,21 @@ int gk20a_devfreq_suspend(struct device *dev)
 		return 0;
 
 	return devfreq_suspend_device(gdevfreq->devfreq);
+}
+
+void gk20a_devfreq_fini(struct nvkm_clk *base, struct gk20a_devfreq **gdevfreq)
+{
+	struct device *dev = base->subdev.device->dev;
+
+	if (!*gdevfreq)
+		return;
+
+	/*
+	 * Remove devfreq before nvkm and the DRM-managed gk20a_devfreq go away:
+	 * as a devm resource it would outlive them until the device is unbound,
+	 * and its monitor work would read freed memory.
+	 */
+	devm_devfreq_remove_device(dev, (*gdevfreq)->devfreq);
+	dev_pm_opp_remove_all_dynamic(dev);
+	*gdevfreq = NULL;
 }
