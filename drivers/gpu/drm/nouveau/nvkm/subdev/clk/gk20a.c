@@ -597,10 +597,17 @@ gk20a_clk_init(struct nvkm_clk *base)
 	return 0;
 }
 
+void
+gk20a_clk_dtor(struct nvkm_clk *base)
+{
+	gk20a_devfreq_fini(base, &gk20a_clk(base)->devfreq);
+}
+
 static const struct nvkm_clk_func
 gk20a_clk = {
 	.init = gk20a_clk_init,
 	.fini = gk20a_clk_fini,
+	.dtor = gk20a_clk_dtor,
 	.read = gk20a_clk_read,
 	.calc = gk20a_clk_calc,
 	.prog = gk20a_clk_prog,
