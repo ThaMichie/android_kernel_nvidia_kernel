@@ -190,6 +190,15 @@ static int tegra210_clk_emc_set_rate(struct clk_hw *hw, unsigned long rate,
 
 		index = new_idx;
 		parent = new;
+	} else if (new_idx != old_idx &&
+		   (new_idx == CLK_SRC_PLLP || new_idx == CLK_SRC_PLLP_UD) &&
+		   (old_idx == CLK_SRC_PLLP || old_idx == CLK_SRC_PLLP_UD)) {
+		/*
+		 * Same PLL, same rate, but one source bypasses the divider
+		 * and the other does not: the table's choice matters.
+		 */
+		index = new_idx;
+		parent = new;
 	} else {
 		index = old_idx;
 		parent = old;
