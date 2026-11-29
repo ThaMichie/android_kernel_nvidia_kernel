@@ -227,6 +227,15 @@ gm20b_pmu_init(struct nvkm_pmu *pmu)
 
 	nvkm_falcon_pio_wr(falcon, (u8 *)&args, 0, 0, DMEM, addr_args, sizeof(args), 0, false);
 	nvkm_falcon_start(falcon);
+
+	/*
+	 * Let the RTOS come up (init message received, WPR region set up)
+	 * before the clock subdev reprograms GPCPLL: a PLL change while the
+	 * PMU loads its code by DMA can leave the transfer hung or corrupted.
+	 */
+	if (!wait_for_completion_timeout(&pmu->wpr_ready, msecs_to_jiffies(1000)))
+		nvkm_warn(&pmu->subdev, "timeout waiting for the PMU to start\n");
+
 	return 0;
 }
 
