@@ -4,9 +4,11 @@
 #include <linux/acpi.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/regulator/consumer.h>
 #include <linux/unaligned.h>
 
 #include <media/v4l2-ctrls.h>
@@ -114,6 +116,21 @@ static const struct imx208_reg pll_ctrl_reg[] = {
 	{0x0307, 0x50},
 	{0x303C, 0x3C},
 };
+
+/* 24 MHz input: 24 / 4 * 128 = 768 MHz, the same VCO as 19.2 / 2 * 80 */
+static const struct imx208_reg pll_ctrl_reg_24mhz[] = {
+	{0x0305, 0x04},
+	{0x0307, 0x80},
+	{0x303C, 0x3C},
+};
+
+static const char * const imx208_supply_names[] = {
+	"vana",	/* analog, 2.8 V */
+	"vdig",	/* digital core, 1.2 V */
+	"vif",	/* interface, 1.8 V */
+};
+
+#define IMX208_NUM_SUPPLIES ARRAY_SIZE(imx208_supply_names)
 
 static const struct imx208_reg mode_1936x1096_60fps_regs[] = {
 	{0x0340, 0x04},
@@ -272,6 +289,12 @@ static const struct imx208_mode supported_modes[] = {
 struct imx208 {
 	struct device *dev;
 	struct clk *clk;
+	bool clk_24mhz;
+
+	/* power on device-tree systems; ACPI firmware handles it otherwise */
+	bool dt_power;
+	struct regulator_bulk_data supplies[IMX208_NUM_SUPPLIES];
+	struct gpio_desc *reset_gpio;
 
 	struct v4l2_subdev sd;
 	struct media_pad pad;
@@ -661,7 +684,12 @@ static int imx208_start_streaming(struct imx208 *imx208)
 	/* Setup PLL */
 	link_freq_index = imx208->cur_mode->link_freq_index;
 	reg_list = &link_freq_configs[link_freq_index].reg_list;
-	ret = imx208_write_regs(imx208, reg_list->regs, reg_list->num_of_regs);
+	if (imx208->clk_24mhz)
+		ret = imx208_write_regs(imx208, pll_ctrl_reg_24mhz,
+					ARRAY_SIZE(pll_ctrl_reg_24mhz));
+	else
+		ret = imx208_write_regs(imx208, reg_list->regs,
+					reg_list->num_of_regs);
 	if (ret) {
 		dev_err(imx208->dev, "%s failed to set plls\n", __func__);
 		return ret;
@@ -933,6 +961,50 @@ static void imx208_free_controls(struct imx208 *imx208)
 	v4l2_ctrl_handler_free(imx208->sd.ctrl_handler);
 }
 
+static int imx208_power_on(struct device *dev)
+{
+	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+	struct imx208 *imx208 = to_imx208(sd);
+	int ret;
+
+	if (!imx208->dt_power)
+		return 0;
+
+	ret = regulator_bulk_enable(IMX208_NUM_SUPPLIES, imx208->supplies);
+	if (ret)
+		return ret;
+
+	ret = clk_prepare_enable(imx208->clk);
+	if (ret) {
+		regulator_bulk_disable(IMX208_NUM_SUPPLIES, imx208->supplies);
+		return ret;
+	}
+
+	gpiod_set_value_cansleep(imx208->reset_gpio, 0);
+	/* the sensor is ready for I2C some milliseconds after reset */
+	usleep_range(10000, 11000);
+
+	return 0;
+}
+
+static int imx208_power_off(struct device *dev)
+{
+	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+	struct imx208 *imx208 = to_imx208(sd);
+
+	if (!imx208->dt_power)
+		return 0;
+
+	gpiod_set_value_cansleep(imx208->reset_gpio, 1);
+	clk_disable_unprepare(imx208->clk);
+	regulator_bulk_disable(IMX208_NUM_SUPPLIES, imx208->supplies);
+
+	return 0;
+}
+
+static DEFINE_RUNTIME_DEV_PM_OPS(imx208_pm_ops, imx208_power_off,
+				 imx208_power_on, NULL);
+
 static int imx208_probe(struct i2c_client *client)
 {
 	struct imx208 *imx208;
@@ -952,13 +1024,39 @@ static int imx208_probe(struct i2c_client *client)
 				     "failed to get clock\n");
 
 	freq = clk_get_rate(imx208->clk);
-	if (freq != 19200000)
+	imx208->clk_24mhz = freq == 24000000;
+	if (freq != 19200000 && !imx208->clk_24mhz)
 		return dev_err_probe(imx208->dev, -EINVAL,
 				     "external clock %lu is not supported\n",
 				     freq);
 
+	imx208->dt_power = !is_acpi_node(dev_fwnode(imx208->dev));
+	if (imx208->dt_power) {
+		unsigned int i;
+
+		for (i = 0; i < IMX208_NUM_SUPPLIES; i++)
+			imx208->supplies[i].supply = imx208_supply_names[i];
+		ret = devm_regulator_bulk_get(imx208->dev, IMX208_NUM_SUPPLIES,
+					      imx208->supplies);
+		if (ret)
+			return dev_err_probe(imx208->dev, ret,
+					     "failed to get supplies\n");
+
+		imx208->reset_gpio = devm_gpiod_get_optional(imx208->dev, "reset",
+							     GPIOD_OUT_HIGH);
+		if (IS_ERR(imx208->reset_gpio))
+			return dev_err_probe(imx208->dev, PTR_ERR(imx208->reset_gpio),
+					     "failed to get reset GPIO\n");
+	}
+
 	/* Initialize subdev */
 	v4l2_i2c_subdev_init(&imx208->sd, client, &imx208_subdev_ops);
+
+	if (imx208->dt_power) {
+		ret = imx208_power_on(imx208->dev);
+		if (ret)
+			return dev_err_probe(imx208->dev, ret, "failed to power on\n");
+	}
 
 	full_power = acpi_dev_state_d0(imx208->dev);
 	if (full_power) {
@@ -1021,6 +1119,7 @@ error_handler_free:
 
 error_probe:
 	mutex_destroy(&imx208->imx208_mx);
+	imx208_power_off(imx208->dev);
 
 	return ret;
 }
@@ -1036,10 +1135,18 @@ static void imx208_remove(struct i2c_client *client)
 	imx208_free_controls(imx208);
 
 	pm_runtime_disable(imx208->dev);
+	if (!pm_runtime_status_suspended(imx208->dev))
+		imx208_power_off(imx208->dev);
 	pm_runtime_set_suspended(imx208->dev);
 
 	mutex_destroy(&imx208->imx208_mx);
 }
+
+static const struct of_device_id imx208_of_match[] = {
+	{ .compatible = "sony,imx208" },
+	{ /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(of, imx208_of_match);
 
 #ifdef CONFIG_ACPI
 static const struct acpi_device_id imx208_acpi_ids[] = {
@@ -1054,6 +1161,8 @@ static struct i2c_driver imx208_i2c_driver = {
 	.driver = {
 		.name = "imx208",
 		.acpi_match_table = ACPI_PTR(imx208_acpi_ids),
+		.of_match_table = imx208_of_match,
+		.pm = pm_ptr(&imx208_pm_ops),
 	},
 	.probe = imx208_probe,
 	.remove = imx208_remove,
