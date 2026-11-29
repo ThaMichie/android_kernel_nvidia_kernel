@@ -58,6 +58,22 @@ properties:
   iommus:
     maxItems: 1
 
+  nvidia,jack-codec:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Codec that detects headphone/headset insertion and headset buttons
+      itself. The card creates a headset jack (headset plus four buttons) and
+      hands it to this codec.
+
+  nvidia,jack-mute-pins:
+    $ref: /schemas/types.yaml#/definitions/string-array
+    description:
+      DAPM widget names of outputs, such as built-in speakers, that are
+      switched off while headphones or a headset are plugged in.
+
+dependencies:
+  nvidia,jack-mute-pins: [ 'nvidia,jack-codec' ]
+
 required:
   - clocks
   - clock-names
