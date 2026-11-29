@@ -1826,6 +1826,8 @@
 	};
 
 	mmc@700b0200 {
+		assigned-clocks = <&tegra_car TEGRA210_CLK_SDMMC2>;
+		assigned-clock-parents = <&tegra_car TEGRA210_CLK_PLL_P>;
 		power-gpios = <&gpio TEGRA_GPIO(H, 1) GPIO_ACTIVE_HIGH>;
 		bus-width = <4>;
 		non-removable;
