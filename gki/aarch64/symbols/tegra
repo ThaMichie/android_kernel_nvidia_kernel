@@ -857,6 +857,7 @@
   snd_device_new
   snd_jack_new
   snd_jack_report
+  snd_jack_set_key
   snd_pcm_add_chmap_ctls
   snd_pcm_format_width
   snd_pcm_hw_constraint_minmax
@@ -864,7 +865,9 @@
   snd_pcm_period_elapsed
   snd_pcm_set_managed_buffer_all
   snd_soc_add_component_controls
+  snd_soc_card_jack_new
   snd_soc_component_read
+  snd_soc_component_set_jack
   snd_soc_dapm_disable_pin
   snd_soc_dapm_force_bias_level
   snd_soc_dapm_force_enable_pin
@@ -2189,7 +2192,6 @@
   snd_ctl_rename_id
   snd_ctl_sync_vmaster
   snd_device_disconnect
-  snd_jack_set_key
   snd_pcm_hw_constraint_integer
   snd_pcm_hw_limit_rates
   snd_pcm_new
@@ -2273,10 +2275,8 @@
   of_graph_get_endpoint_count
   of_graph_get_next_port
   snd_pcm_rate_to_rate_bit
-  snd_soc_card_jack_new
   snd_soc_card_jack_new_pins
   snd_soc_component_get_jack_type
-  snd_soc_component_set_jack
   snd_soc_component_set_sysclk
   snd_soc_copy_dai_args
   snd_soc_dai_active
@@ -2300,6 +2300,7 @@
 
 # required by snd-soc-tegra-audio-graph-card.ko
   snd_soc_dai_is_dummy
+  snd_soc_jack_add_pins
   strstr
 
 # required by snd-soc-tegra-pcm.ko
