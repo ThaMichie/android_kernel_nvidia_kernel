@@ -53,6 +53,10 @@ struct tegra_dpaux {
 
 	struct regulator *vdd;
 
+	/* pad function last configured, restored on resume */
+	unsigned int pad_function;
+	bool pad_function_valid;
+
 	struct completion complete;
 	struct work_struct work;
 	struct list_head list;
@@ -347,6 +351,8 @@ static int tegra_dpaux_pad_config(struct tegra_dpaux *dpaux, unsigned function)
 
 	case DPAUX_PADCTL_FUNC_OFF:
 		tegra_dpaux_pad_power_down(dpaux);
+		dpaux->pad_function = function;
+		dpaux->pad_function_valid = true;
 		return 0;
 
 	default:
@@ -355,6 +361,9 @@ static int tegra_dpaux_pad_config(struct tegra_dpaux *dpaux, unsigned function)
 
 	tegra_dpaux_writel(dpaux, value, DPAUX_HYBRID_PADCTL);
 	tegra_dpaux_pad_power_up(dpaux);
+
+	dpaux->pad_function = function;
+	dpaux->pad_function_valid = true;
 
 	return 0;
 }
@@ -645,6 +654,17 @@ static int tegra_dpaux_resume(struct device *dev)
 		usleep_range(1000, 2000);
 	}
 
+	/*
+	 * The pad configuration is lost while the controller is in reset or
+	 * its power domain is off. Restore it, otherwise users of the pads,
+	 * such as an I2C controller muxed onto them, stop working.
+	 */
+	if (dpaux->pad_function_valid) {
+		err = tegra_dpaux_pad_config(dpaux, dpaux->pad_function);
+		if (err < 0)
+			dev_warn(dev, "failed to restore pad configuration: %d\n", err);
+	}
+
 	return 0;
 
 disable_parent:
@@ -656,6 +676,7 @@ disable_clk:
 
 static const struct dev_pm_ops tegra_dpaux_pm_ops = {
 	RUNTIME_PM_OPS(tegra_dpaux_suspend, tegra_dpaux_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
 };
 
 static const struct tegra_dpaux_soc tegra124_dpaux_soc = {
