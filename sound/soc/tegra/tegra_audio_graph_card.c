@@ -194,6 +194,35 @@ static int tegra_audio_graph_card_probe(struct snd_soc_card *card)
 }
 
 /*
+ * Outputs to switch off while headphones are plugged in, such as built-in
+ * speakers: the DT's "nvidia,jack-mute-pins" (DAPM widget names).
+ */
+static int tegra_audio_graph_jack_mute_pins(struct snd_soc_card *card,
+					    struct snd_soc_jack *jack)
+{
+	struct device_node *np = card->dev->of_node;
+	struct snd_soc_jack_pin *pins;
+	int i, num;
+
+	num = of_property_count_strings(np, "nvidia,jack-mute-pins");
+	if (num <= 0)
+		return 0;
+
+	pins = devm_kcalloc(card->dev, num, sizeof(*pins), GFP_KERNEL);
+	if (!pins)
+		return -ENOMEM;
+
+	for (i = 0; i < num; i++) {
+		of_property_read_string_index(np, "nvidia,jack-mute-pins", i,
+					      &pins[i].pin);
+		pins[i].mask = SND_JACK_HEADPHONE;
+		pins[i].invert = 1;
+	}
+
+	return snd_soc_jack_add_pins(jack, num, pins);
+}
+
+/*
  * Codecs that detect the jack themselves (headphone/headset insertion and
  * buttons) report it to a jack they are given with set_jack(). The DT names
  * that codec with "nvidia,jack-codec"; set up a headset jack for it once all
@@ -226,6 +255,10 @@ static int tegra_audio_graph_card_late_probe(struct snd_soc_card *card)
 		snd_jack_set_key(priv->jack.jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
 		snd_jack_set_key(priv->jack.jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
 		snd_jack_set_key(priv->jack.jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
+
+		err = tegra_audio_graph_jack_mute_pins(card, &priv->jack);
+		if (err < 0)
+			break;
 
 		err = snd_soc_component_set_jack(component, &priv->jack, NULL);
 		if (err < 0)
