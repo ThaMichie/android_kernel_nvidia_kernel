@@ -1822,7 +1822,7 @@ config SND_SOC_RT5670
 	depends on I2C
 
 config SND_SOC_RT5677
-	tristate
+	tristate "Realtek RT5677 CODEC"
 	depends on I2C
 	select REGMAP_I2C
 	select REGMAP_IRQ
@@ -2778,7 +2778,7 @@ config SND_SOC_NAU8824
 	depends on I2C
 
 config SND_SOC_NAU8825
-	tristate
+	tristate "Nuvoton NAU8825 CODEC"
 	depends on I2C
 
 config SND_SOC_NTPFW
