@@ -44,6 +44,11 @@ struct tegra_smmu {
 	unsigned long *asids;
 	struct mutex lock;
 
+	/* register contents across system sleep */
+	u32 *saved_ptb;		/* per address space */
+	u32 *saved_asid;	/* per swgroup */
+	u32 *saved_enable;	/* per client */
+
 	struct list_head list;
 
 	struct dentry *debugfs;
@@ -1102,12 +1107,84 @@ static void tegra_smmu_debugfs_exit(struct tegra_smmu *smmu)
 	debugfs_remove_recursive(smmu->debugfs);
 }
 
+static void tegra_smmu_setup(struct tegra_smmu *smmu)
+{
+	u32 value;
+
+	value = SMMU_PTC_CONFIG_ENABLE | SMMU_PTC_CONFIG_INDEX_MAP(0x3f);
+
+	if (smmu->soc->supports_request_limit)
+		value |= SMMU_PTC_CONFIG_REQ_LIMIT(8);
+
+	smmu_writel(smmu, value, SMMU_PTC_CONFIG);
+
+	value = SMMU_TLB_CONFIG_HIT_UNDER_MISS |
+		SMMU_TLB_CONFIG_ACTIVE_LINES(smmu);
+
+	if (smmu->soc->supports_round_robin_arbitration)
+		value |= SMMU_TLB_CONFIG_ROUND_ROBIN_ARBITRATION;
+
+	smmu_writel(smmu, value, SMMU_TLB_CONFIG);
+}
+
+/*
+ * System sleep may power the memory controller down. Called when the clients
+ * are quiet (noirq phase): save the page table base of every address space
+ * in use and the assignment of the clients to them, and program them again
+ * before the first client resumes.
+ */
+void tegra_smmu_suspend(struct tegra_smmu *smmu)
+{
+	const struct tegra_smmu_soc *soc = smmu->soc;
+	unsigned long asid;
+	unsigned int i;
+
+	for_each_set_bit(asid, smmu->asids, soc->num_asids) {
+		smmu_writel(smmu, asid & 0x7f, SMMU_PTB_ASID);
+		smmu->saved_ptb[asid] = smmu_readl(smmu, SMMU_PTB_DATA);
+	}
+
+	for (i = 0; i < soc->num_swgroups; i++)
+		smmu->saved_asid[i] = smmu_readl(smmu, soc->swgroups[i].reg);
+
+	for (i = 0; i < soc->num_clients; i++)
+		if (soc->clients[i].regs.smmu.reg)
+			smmu->saved_enable[i] =
+				smmu_readl(smmu, soc->clients[i].regs.smmu.reg);
+}
+
+void tegra_smmu_resume(struct tegra_smmu *smmu)
+{
+	const struct tegra_smmu_soc *soc = smmu->soc;
+	unsigned long asid;
+	unsigned int i;
+
+	tegra_smmu_setup(smmu);
+
+	for_each_set_bit(asid, smmu->asids, soc->num_asids) {
+		smmu_writel(smmu, asid & 0x7f, SMMU_PTB_ASID);
+		smmu_writel(smmu, smmu->saved_ptb[asid], SMMU_PTB_DATA);
+	}
+
+	for (i = 0; i < soc->num_clients; i++)
+		if (soc->clients[i].regs.smmu.reg)
+			smmu_writel(smmu, smmu->saved_enable[i],
+				    soc->clients[i].regs.smmu.reg);
+
+	for (i = 0; i < soc->num_swgroups; i++)
+		smmu_writel(smmu, smmu->saved_asid[i], soc->swgroups[i].reg);
+
+	smmu_flush_ptc_all(smmu);
+	smmu_flush_tlb(smmu);
+	smmu_writel(smmu, SMMU_CONFIG_ENABLE, SMMU_CONFIG);
+	smmu_flush(smmu);
+}
+
 struct tegra_smmu *tegra_smmu_probe(struct device *dev,
 				    const struct tegra_smmu_soc *soc,
 				    struct tegra_mc *mc)
 {
 	struct tegra_smmu *smmu;
-	u32 value;
 	int err;
 
 	smmu = devm_kzalloc(dev, sizeof(*smmu), GFP_KERNEL);
@@ -1144,20 +1221,16 @@ struct tegra_smmu *tegra_smmu_probe(struct device *dev,
 	dev_dbg(dev, "TLB lines: %u, mask: %#lx\n", smmu->soc->num_tlb_lines,
 		smmu->tlb_mask);
 
-	value = SMMU_PTC_CONFIG_ENABLE | SMMU_PTC_CONFIG_INDEX_MAP(0x3f);
+	smmu->saved_ptb = devm_kcalloc(dev, soc->num_asids,
+				       sizeof(*smmu->saved_ptb), GFP_KERNEL);
+	smmu->saved_asid = devm_kcalloc(dev, soc->num_swgroups,
+					sizeof(*smmu->saved_asid), GFP_KERNEL);
+	smmu->saved_enable = devm_kcalloc(dev, soc->num_clients,
+					  sizeof(*smmu->saved_enable), GFP_KERNEL);
+	if (!smmu->saved_ptb || !smmu->saved_asid || !smmu->saved_enable)
+		return ERR_PTR(-ENOMEM);
 
-	if (soc->supports_request_limit)
-		value |= SMMU_PTC_CONFIG_REQ_LIMIT(8);
-
-	smmu_writel(smmu, value, SMMU_PTC_CONFIG);
-
-	value = SMMU_TLB_CONFIG_HIT_UNDER_MISS |
-		SMMU_TLB_CONFIG_ACTIVE_LINES(smmu);
-
-	if (soc->supports_round_robin_arbitration)
-		value |= SMMU_TLB_CONFIG_ROUND_ROBIN_ARBITRATION;
-
-	smmu_writel(smmu, value, SMMU_TLB_CONFIG);
+	tegra_smmu_setup(smmu);
 
 	smmu_flush_ptc_all(smmu);
 	smmu_flush_tlb(smmu);
