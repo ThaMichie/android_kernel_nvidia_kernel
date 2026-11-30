@@ -1000,7 +1000,44 @@ static int tegra_mc_resume(struct device *dev)
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(tegra_mc_pm_ops, NULL, tegra_mc_resume);
+/*
+ * The memory controller can lose its registers in system sleep. The memory
+ * configuration itself is restored by the firmware; what this driver and
+ * the SMMU have programmed is not. Save and restore that in the noirq phase,
+ * while the clients are quiet and before the first of them resumes.
+ */
+static int tegra_mc_suspend_noirq(struct device *dev)
+{
+	struct tegra_mc *mc = dev_get_drvdata(dev);
+
+	if (mc->smmu)
+		tegra_smmu_suspend(mc->smmu);
+
+	return 0;
+}
+
+static int tegra_mc_resume_noirq(struct device *dev)
+{
+	struct tegra_mc *mc = dev_get_drvdata(dev);
+
+	if (mc->soc->ops && mc->soc->ops->handle_irq) {
+		if (mc->soc->num_channels)
+			mc_ch_writel(mc, MC_BROADCAST_CHANNEL, mc->soc->intmask,
+				     MC_INTMASK);
+		else
+			mc_writel(mc, mc->soc->intmask, MC_INTMASK);
+	}
+
+	if (mc->smmu)
+		tegra_smmu_resume(mc->smmu);
+
+	return 0;
+}
+
+static const struct dev_pm_ops tegra_mc_pm_ops = {
+	SYSTEM_SLEEP_PM_OPS(NULL, tegra_mc_resume)
+	NOIRQ_SYSTEM_SLEEP_PM_OPS(tegra_mc_suspend_noirq, tegra_mc_resume_noirq)
+};
 
 static struct platform_driver tegra_mc_driver = {
 	.driver = {
