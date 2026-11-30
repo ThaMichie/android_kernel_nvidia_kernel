@@ -2430,6 +2430,9 @@ static int tegra210_pmc_irq_set_wake(struct irq_data *data, unsigned int on)
 	return 0;
 }
 
+/* wake events that have to wake on both edges */
+static u64 tegra210_pmc_wake_any_edge;
+
 static int tegra210_pmc_irq_set_type(struct irq_data *data, unsigned int type)
 {
 	struct tegra_pmc *pmc = irq_data_get_irq_chip_data(data);
@@ -2445,6 +2448,7 @@ static int tegra210_pmc_irq_set_type(struct irq_data *data, unsigned int type)
 		offset = PMC_WAKE_LEVEL;
 
 	value = tegra_pmc_readl(pmc, offset);
+	tegra210_pmc_wake_any_edge &= ~BIT_ULL(data->hwirq);
 
 	switch (type) {
 	case IRQ_TYPE_EDGE_RISING:
@@ -2458,7 +2462,8 @@ static int tegra210_pmc_irq_set_type(struct irq_data *data, unsigned int type)
 		break;
 
 	case IRQ_TYPE_EDGE_RISING | IRQ_TYPE_EDGE_FALLING:
-		value ^= BIT(bit);
+		/* the level is chosen when the system goes to sleep */
+		tegra210_pmc_wake_any_edge |= BIT_ULL(data->hwirq);
 		break;
 
 	default:
@@ -3783,8 +3788,15 @@ static const char * const tegra210_reset_sources[] = {
 };
 
 static const struct tegra_wake_event tegra210_wake_events[] = {
+	TEGRA_WAKE_GPIO("pb4", 3, 0, 12),
+	TEGRA_WAKE_GPIO("ph2", 8, 0, 58),
 	TEGRA_WAKE_IRQ("rtc", 16, 2),
+	TEGRA_WAKE_GPIO("px5", 24, 0, 189),
+	TEGRA_WAKE_GPIO("pz1", 35, 0, 201),
+	TEGRA_WAKE_GPIO("pz2", 36, 0, 202),
 	TEGRA_WAKE_IRQ("pmu", 51, 86),
+	TEGRA_WAKE_GPIO("ph5", 52, 0, 61),
+	TEGRA_WAKE_GPIO("px0", 61, 0, 184),
 };
 
 #if defined(CONFIG_PM_SLEEP) && defined(CONFIG_ARM64)
@@ -4060,6 +4072,37 @@ static int tegra210_pmc_sc7_suspend(void)
 
 	/* where the boot ROM finds the warm-boot code on SC7 exit */
 	tegra_pmc_writel(pmc, tegra210_sc7_code_phys, PMC_SCRATCH1);
+
+	/*
+	 * Wake events on both edges: the PMC compares each pad with a level.
+	 * Latch the pads against "high" and wake on "low" for those that
+	 * are high now, on "high" for the others.
+	 */
+	if (tegra210_pmc_wake_any_edge) {
+		u64 any = tegra210_pmc_wake_any_edge, level, high;
+
+		level = tegra_pmc_readl(pmc, PMC_WAKE_LEVEL) |
+			(u64)tegra_pmc_readl(pmc, PMC_WAKE2_LEVEL) << 32;
+		level |= any;
+		tegra_pmc_writel(pmc, lower_32_bits(level), PMC_WAKE_LEVEL);
+		tegra_pmc_writel(pmc, upper_32_bits(level), PMC_WAKE2_LEVEL);
+		tegra_pmc_writel(pmc, 0, PMC_SW_WAKE_STATUS);
+		tegra_pmc_writel(pmc, 0, PMC_SW_WAKE2_STATUS);
+
+		value = tegra_pmc_readl(pmc, PMC_CNTRL);
+		tegra_pmc_writel(pmc, value | PMC_CNTRL_LATCH_WAKEUPS, PMC_CNTRL);
+		udelay(130);
+		tegra_pmc_writel(pmc, value & ~PMC_CNTRL_LATCH_WAKEUPS, PMC_CNTRL);
+		udelay(130);
+
+		high = tegra_pmc_readl(pmc, PMC_SW_WAKE_STATUS) |
+		       (u64)tegra_pmc_readl(pmc, PMC_SW_WAKE2_STATUS) << 32;
+		level ^= high & any;
+		tegra_pmc_writel(pmc, lower_32_bits(level), PMC_WAKE_LEVEL);
+		tegra_pmc_writel(pmc, upper_32_bits(level), PMC_WAKE2_LEVEL);
+		tegra_pmc_writel(pmc, 0, PMC_SW_WAKE_STATUS);
+		tegra_pmc_writel(pmc, 0, PMC_SW_WAKE2_STATUS);
+	}
 
 	/*
 	 * The SC7 entry code takes over once the CPU rail is off. On resume
