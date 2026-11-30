@@ -248,6 +248,7 @@ struct tegra_xusb_soc {
 	bool lpm_support;
 	bool otg_reset_sspi;
 	bool otg_set_port_power;
+	bool otg_device_needs_host;
 
 	bool has_bar2;
 };
@@ -1484,6 +1485,18 @@ static int tegra_xhci_id_notify(struct notifier_block *nb,
 
 	dev_dbg(tegra->dev, "%s(): action is %d", __func__, usbphy->last_event);
 
+	/*
+	 * Device mode on the OTG port needs this controller powered (see
+	 * tegra_xusb_otg_device_mode()): wake it up when the port becomes a
+	 * device, let it go to sleep again when that ends.
+	 */
+	if (tegra->soc->otg_device_needs_host) {
+		if (usbphy->last_event == USB_EVENT_VBUS)
+			pm_request_resume(tegra->dev);
+		else
+			pm_request_autosuspend(tegra->dev);
+	}
+
 	if ((tegra->host_mode && usbphy->last_event == USB_EVENT_ID) ||
 		(!tegra->host_mode && usbphy->last_event != USB_EVENT_ID)) {
 		dev_dbg(tegra->dev, "Same role(%d) received. Ignore",
@@ -2462,10 +2475,40 @@ static __maybe_unused int tegra_xusb_resume(struct device *dev)
 	return 0;
 }
 
+/*
+ * On Tegra210 the device controller (XUDC) shares the OTG port's UTMI pad with
+ * this controller, and a new connection in device mode is only seen by the
+ * host at the other end of the cable while this controller is out of ELPG.
+ * With it in ELPG the XUDC is set up as usual (pad powered, VBUS override set,
+ * pull-up requested), but never gets a port status change and the other side
+ * sees no device; a link that was already up keeps working. Observed on the
+ * Pixel C (smaug): enumeration worked when the gadget was bound within the 2 s
+ * autosuspend delay after probe, and never after that, until this controller
+ * was resumed.
+ */
+static __maybe_unused bool tegra_xusb_otg_device_mode(struct tegra_xusb *tegra)
+{
+	unsigned int i;
+
+	if (!tegra->soc->otg_device_needs_host)
+		return false;
+
+	for (i = 0; i < tegra->num_usb_phys; i++) {
+		if (tegra->usbphy[i] &&
+		    tegra->usbphy[i]->last_event == USB_EVENT_VBUS)
+			return true;
+	}
+
+	return false;
+}
+
 static __maybe_unused int tegra_xusb_runtime_suspend(struct device *dev)
 {
 	struct tegra_xusb *tegra = dev_get_drvdata(dev);
 	int ret;
+
+	if (tegra_xusb_otg_device_mode(tegra))
+		return -EBUSY;
 
 	synchronize_irq(tegra->mbox_irq);
 	mutex_lock(&tegra->lock);
@@ -2604,6 +2647,7 @@ static const struct tegra_xusb_soc tegra210_soc = {
 	.has_ipfs = true,
 	.otg_reset_sspi = true,
 	.otg_set_port_power = true,
+	.otg_device_needs_host = true,
 	.ops = &tegra124_ops,
 	.mbox = {
 		.cmd = 0xe4,
