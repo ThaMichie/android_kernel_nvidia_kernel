@@ -124,6 +124,14 @@ static bool tegra_plane_format_mod_supported(struct drm_plane *plane,
 	if (info->num_planes == 1)
 		return true;
 
+	/*
+	 * Multi-plane YUV in block-linear layout (as video decoders write it):
+	 * the window's surface kind covers all of its planes.
+	 */
+	if (fourcc_mod_is_vendor(modifier, NVIDIA) && to_tegra_plane(plane)->dc &&
+	    to_tegra_plane(plane)->dc->soc->supports_block_linear)
+		return true;
+
 	return false;
 }
 
