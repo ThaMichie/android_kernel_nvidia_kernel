@@ -96,6 +96,7 @@ struct tegra_gpio_info {
 	struct tegra_gpio_bank			*bank_info;
 	const struct tegra_gpio_soc_config	*soc;
 	struct gpio_chip			gc;
+	bool					suspended;
 	u32					bank_count;
 	unsigned int				*irqs;
 };
@@ -265,12 +266,36 @@ static void tegra_gpio_irq_ack(struct irq_data *d)
 	tegra_gpio_writel(tgi, 1 << GPIO_BIT(gpio), GPIO_INT_CLR(tgi, gpio));
 }
 
+/*
+ * While the controller is suspended its interrupt enable registers only hold
+ * the wake-up interrupts, and tegra_gpio_resume() writes the saved values
+ * back: a change made in between (the interrupt core masks a wake-up
+ * interrupt that fired until its handler can run) has to go there as well.
+ */
+static void tegra_gpio_irq_save_enable(struct tegra_gpio_info *tgi,
+				       unsigned int gpio, bool enable)
+{
+#ifdef CONFIG_PM_SLEEP
+	struct tegra_gpio_bank *bank = &tgi->bank_info[GPIO_BANK(gpio)];
+	unsigned int port = GPIO_PORT(gpio);
+
+	if (!tgi->suspended)
+		return;
+
+	if (enable)
+		bank->int_enb[port] |= BIT(GPIO_BIT(gpio));
+	else
+		bank->int_enb[port] &= ~BIT(GPIO_BIT(gpio));
+#endif
+}
+
 static void tegra_gpio_irq_mask(struct irq_data *d)
 {
 	struct gpio_chip *chip = irq_data_get_irq_chip_data(d);
 	struct tegra_gpio_info *tgi = gpiochip_get_data(chip);
 	unsigned int gpio = d->hwirq;
 
+	tegra_gpio_irq_save_enable(tgi, gpio, false);
 	tegra_gpio_mask_write(tgi, GPIO_MSK_INT_ENB(tgi, gpio), gpio, 0);
 	gpiochip_disable_irq(chip, gpio);
 }
@@ -282,6 +307,7 @@ static void tegra_gpio_irq_unmask(struct irq_data *d)
 	unsigned int gpio = d->hwirq;
 
 	gpiochip_enable_irq(chip, gpio);
+	tegra_gpio_irq_save_enable(tgi, gpio, true);
 	tegra_gpio_mask_write(tgi, GPIO_MSK_INT_ENB(tgi, gpio), gpio, 1);
 }
 
@@ -478,6 +504,8 @@ static int tegra_gpio_resume(struct device *dev)
 		}
 	}
 
+	tgi->suspended = false;
+
 	return 0;
 }
 
@@ -515,6 +543,8 @@ static int tegra_gpio_suspend(struct device *dev)
 					  GPIO_INT_ENB(tgi, gpio));
 		}
 	}
+
+	tgi->suspended = true;
 
 	return 0;
 }
