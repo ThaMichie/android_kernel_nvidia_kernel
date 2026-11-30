@@ -22,6 +22,7 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/export.h>
+#include <linux/firmware.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -49,6 +50,7 @@
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/string_choices.h>
+#include <linux/suspend.h>
 #include <linux/syscore_ops.h>
 
 #include <soc/tegra/common.h>
@@ -67,6 +69,8 @@
 #define  PMC_CNTRL_CPU_PWRREQ_OE	BIT(16) /* CPU pwr req enable */
 #define  PMC_CNTRL_CPU_PWRREQ_POLARITY	BIT(15) /* CPU pwr req polarity */
 #define  PMC_CNTRL_SIDE_EFFECT_LP0	BIT(14) /* LP0 when CPU pwr gated */
+#define  PMC_CNTRL_LATCH_WAKEUPS	BIT(5)
+#define  PMC_CNTRL_PWRREQ_OE		BIT(9) /* core pwr req enable */
 #define  PMC_CNTRL_SYSCLK_OE		BIT(11) /* system clock enable */
 #define  PMC_CNTRL_SYSCLK_POLARITY	BIT(10) /* sys clk polarity */
 #define  PMC_CNTRL_PWRREQ_POLARITY	BIT(8)
@@ -105,6 +109,9 @@
 
 #define PMC_CPUPWRGOOD_TIMER		0xc8
 #define PMC_CPUPWROFF_TIMER		0xcc
+#define PMC_SCRATCH1			0x54
+#define PMC_SCRATCH201			0x844
+#define  PMC_SCRATCH201_CPU_MAX77621	BIT(1) /* read by the warm-boot code */
 #define PMC_COREPWRGOOD_TIMER		0x3c
 #define PMC_COREPWROFF_TIMER		0xe0
 
@@ -3780,6 +3787,389 @@ static const struct tegra_wake_event tegra210_wake_events[] = {
 	TEGRA_WAKE_IRQ("pmu", 51, 86),
 };
 
+#if defined(CONFIG_PM_SLEEP) && defined(CONFIG_ARM64)
+#define TEGRA210_SC7_RESUME_FW "nvidia/tegra210/tegra_lp0_resume.fw"
+
+/*
+ * Not pmc->lp0_vec_*: tegra_pmc_parse_dt() fills those from "nvidia,lp0-vec"
+ * (32-bit LP0) and leaves stale values when the property is absent.
+ */
+static u32 tegra210_sc7_code_phys, tegra210_sc7_code_size;
+static bool tegra210_sc7_cpu_max77621;
+
+static int tegra210_pmc_load_sc7_resume(struct tegra_pmc *pmc)
+{
+	const struct firmware *fw;
+	unsigned long code;
+	int err;
+
+	if (tegra210_sc7_code_size)
+		return 0;
+
+	err = firmware_request_nowarn(&fw, TEGRA210_SC7_RESUME_FW, pmc->dev);
+	if (err < 0)
+		return err;
+
+	/* the boot ROM reads it through a 32-bit address */
+	code = __get_free_pages(GFP_KERNEL | GFP_DMA32, get_order(fw->size));
+	if (!code) {
+		release_firmware(fw);
+		return -ENOMEM;
+	}
+
+	memcpy((void *)code, fw->data, fw->size);
+	tegra210_sc7_code_phys = virt_to_phys((void *)code);
+	tegra210_sc7_code_size = fw->size;
+	release_firmware(fw);
+
+	dev_info(pmc->dev, "SC7 resume code: %u bytes at %#x\n",
+		 tegra210_sc7_code_size, tegra210_sc7_code_phys);
+
+	return 0;
+}
+
+#define TEGRA210_SC7_ENTRY_FW "nvidia/tegra210/tegra_sc7_entry.fw"
+#define TEGRA210_SC7_ENTRY_MAX		SZ_16K
+/* image header: two branches (code, halt stub), magic, marker page, options */
+#define TEGRA210_SC7_ENTRY_STUB		4
+#define TEGRA210_SC7_ENTRY_MAGIC	8
+#define TEGRA210_SC7_ENTRY_MARKER	12
+#define TEGRA210_SC7_ENTRY_OPTIONS	16
+/* option: only the CPU rail goes off, the entry code wakes the CPU itself */
+#define TEGRA210_SC7_ENTRY_CPU_RAIL_ONLY BIT(4)
+
+#define TEGRA210_IRAM_BASE		0x40000000
+#define TEGRA210_CAR_BASE		0x60006000
+#define  CAR_RST_DEV_L_SET		0x300
+#define  CAR_RST_DEV_L_CLR		0x304
+#define  CAR_SWR_COP_RST		BIT(1)
+#define TEGRA210_FLOW_CTRL_BASE		0x60007000
+#define  FLOW_CTRL_HALT_CPU0_EVENTS	0x000
+#define  FLOW_CTRL_HALT_COP_EVENTS	0x004
+#define  FLOW_CTRL_CPU0_CSR		0x008
+/* what a cold boot leaves: no halt mode, interrupt events; not armed */
+#define  FLOW_CTRL_HALT_CPU0_RUN	0x00000f00
+#define  FLOW_CTRL_CPU0_CSR_IDLE	0x00000100
+#define  FLOW_CTRL_CSR_FLAGS		(BIT(15) | BIT(14)) /* write 1 to clear */
+#define  FLOW_CTRL_BPMP_CLUSTER_CONTROL	0x098
+#define  FLOW_CTRL_CLUSTER_PWRON_LOCK	BIT(2)
+#define  FLOW_CTRL_MODE_STOP		(2U << 29)
+#define TEGRA210_EVP_BASE		0x6000f000
+#define  EVP_COP_RESET_VECTOR		0x200
+
+#define TEGRA210_PMC_DPD_ENABLE		0x24
+#define TEGRA210_PMC_SCRATCH0		0x50
+#define  PMC_SCRATCH0_WARM_BOOT		BIT(0) /* set by the SC7 entry code */
+#define TEGRA210_PMC_SCRATCH39		0x138 /* BPMP restart address on resume */
+
+static struct {
+	void *code;		/* copy in 32-bit addressable RAM */
+	u32 size;
+	u32 marker;		/* boot test: marker page for the progress */
+	u32 options;		/* boot test: steps to leave out */
+	void __iomem *iram, *car, *flow, *evp;
+} tegra210_sc7_entry = {
+	/* until a warm-boot image is found, see tegra210_pmc_pm_notify() */
+	.options = TEGRA210_SC7_ENTRY_CPU_RAIL_ONLY,
+};
+
+static int tegra210_pmc_load_sc7_entry(struct tegra_pmc *pmc)
+{
+	const struct firmware *fw;
+	unsigned long code;
+	int err;
+
+	if (tegra210_sc7_entry.size)
+		return 0;
+
+	err = request_firmware(&fw, TEGRA210_SC7_ENTRY_FW, pmc->dev);
+	if (err < 0)
+		return err;
+
+	err = -EINVAL;
+	if (fw->size < 20 || fw->size > TEGRA210_SC7_ENTRY_MAX ||
+	    memcmp(fw->data + TEGRA210_SC7_ENTRY_MAGIC, "ESC7", 4))
+		goto out;
+
+	err = -ENOMEM;
+	if (!tegra210_sc7_entry.iram) {
+		tegra210_sc7_entry.iram = ioremap(TEGRA210_IRAM_BASE, TEGRA210_SC7_ENTRY_MAX);
+		tegra210_sc7_entry.car = ioremap(TEGRA210_CAR_BASE, SZ_4K);
+		tegra210_sc7_entry.flow = ioremap(TEGRA210_FLOW_CTRL_BASE, SZ_4K);
+		tegra210_sc7_entry.evp = ioremap(TEGRA210_EVP_BASE, SZ_4K);
+	}
+	if (!tegra210_sc7_entry.iram || !tegra210_sc7_entry.car ||
+	    !tegra210_sc7_entry.flow || !tegra210_sc7_entry.evp)
+		goto out;
+
+	/* the BPMP is a 32-bit processor */
+	code = __get_free_pages(GFP_KERNEL | GFP_DMA32, get_order(fw->size));
+	if (!code)
+		goto out;
+
+	memcpy((void *)code, fw->data, fw->size);
+	tegra210_sc7_entry.code = (void *)code;
+	tegra210_sc7_entry.size = fw->size;
+	err = 0;
+
+	dev_info(pmc->dev, "SC7 entry code: %zu bytes, halt stub at %pa\n", fw->size,
+		 &(phys_addr_t){ virt_to_phys((void *)code) + TEGRA210_SC7_ENTRY_STUB });
+out:
+	release_firmware(fw);
+	return err;
+}
+
+/* halt the BPMP and hold it in reset */
+static void tegra210_sc7_entry_stop(void)
+{
+	writel(FLOW_CTRL_MODE_STOP, tegra210_sc7_entry.flow + FLOW_CTRL_HALT_COP_EVENTS);
+	writel(CAR_SWR_COP_RST, tegra210_sc7_entry.car + CAR_RST_DEV_L_SET);
+	readl(tegra210_sc7_entry.car + CAR_RST_DEV_L_SET);
+}
+
+/*
+ * Start the SC7 entry code on the BPMP. It waits for the trusted firmware to
+ * switch the CPU rail off, then takes the SoC into SC7.
+ */
+static void tegra210_sc7_entry_start(void)
+{
+	u32 *params = tegra210_sc7_entry.code;
+
+	tegra210_sc7_entry_stop();
+
+	/* the parameters, in the copy in RAM (the halt stub reads them) and in IRAM */
+	params[TEGRA210_SC7_ENTRY_MARKER / 4] = tegra210_sc7_entry.marker;
+	params[TEGRA210_SC7_ENTRY_OPTIONS / 4] = tegra210_sc7_entry.options;
+	memcpy_toio(tegra210_sc7_entry.iram, tegra210_sc7_entry.code,
+		    tegra210_sc7_entry.size);
+	writel(TEGRA210_IRAM_BASE, tegra210_sc7_entry.evp + EVP_COP_RESET_VECTOR);
+	readl(tegra210_sc7_entry.evp + EVP_COP_RESET_VECTOR);
+	readl(tegra210_sc7_entry.iram + TEGRA210_SC7_ENTRY_MARKER);
+	udelay(2);
+
+	writel(CAR_SWR_COP_RST, tegra210_sc7_entry.car + CAR_RST_DEV_L_CLR);
+	writel(0, tegra210_sc7_entry.flow + FLOW_CTRL_HALT_COP_EVENTS);
+}
+
+static int tegra210_pmc_pm_notify(struct notifier_block *nb,
+				  unsigned long event, void *data)
+{
+	int err;
+
+	/*
+	 * The target state isn't known yet at PM_SUSPEND_PREPARE, and
+	 * request_firmware() can't run later on: load the code for any
+	 * suspend (once). tegra210_pmc_sc7_suspend() refuses SC7 without it.
+	 */
+	if (event != PM_SUSPEND_PREPARE)
+		return NOTIFY_DONE;
+
+	/*
+	 * On SC7 exit the boot ROM runs a warm-boot image, and on a device
+	 * with secure boot (the Pixel C) only one signed by its vendor. With
+	 * such an image installed the SoC goes into SC7. Without it only the
+	 * CPU rail goes off and the entry code wakes the CPU itself.
+	 */
+	err = tegra210_pmc_load_sc7_resume(pmc);
+	if (err < 0)
+		tegra210_sc7_entry.options |= TEGRA210_SC7_ENTRY_CPU_RAIL_ONLY;
+	else
+		tegra210_sc7_entry.options &= ~TEGRA210_SC7_ENTRY_CPU_RAIL_ONLY;
+	if (err < 0)
+		dev_info_once(pmc->dev, "no SC7 resume code (%s): %d, no SC7\n",
+			      TEGRA210_SC7_RESUME_FW, err);
+
+	err = tegra210_pmc_load_sc7_entry(pmc);
+	if (err < 0)
+		dev_warn_once(pmc->dev, "no SC7 entry code (%s): %d, deep sleep unavailable\n",
+			      TEGRA210_SC7_ENTRY_FW, err);
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block tegra210_pmc_pm_nb = {
+	.notifier_call = tegra210_pmc_pm_notify,
+};
+
+static int tegra210_pmc_sc7_suspend(void)
+{
+	u64 ticks;
+	u32 value;
+
+	if (pm_suspend_target_state != PM_SUSPEND_MEM)
+		return 0;
+
+	/* without it the boot ROM can't resume: refuse rather than hang */
+	if (!tegra210_sc7_code_size &&
+	    !(tegra210_sc7_entry.options & TEGRA210_SC7_ENTRY_CPU_RAIL_ONLY)) {
+		pr_err("tegra-pmc: no SC7 resume code, refusing deep sleep\n");
+		return -ENOENT;
+	}
+
+	/* without it the SoC never enters SC7 and nothing wakes it: same */
+	if (!tegra210_sc7_entry.size) {
+		pr_err("tegra-pmc: no SC7 entry code, refusing deep sleep\n");
+		return -ENOENT;
+	}
+
+	if (tegra210_sc7_entry.options & TEGRA210_SC7_ENTRY_CPU_RAIL_ONLY) {
+		/*
+		 * Only the CPU rail goes off, and the entry code brings the CPU
+		 * back itself: none of the SC7 set-up below applies. The entry
+		 * code reads which regulator feeds the CPU rail.
+		 */
+		value = tegra_pmc_readl(pmc, PMC_SCRATCH201);
+		if (tegra210_sc7_cpu_max77621)
+			value |= PMC_SCRATCH201_CPU_MAX77621;
+		else
+			value &= ~PMC_SCRATCH201_CPU_MAX77621;
+		tegra_pmc_writel(pmc, value, PMC_SCRATCH201);
+
+		tegra_pmc_writel(pmc, virt_to_phys(tegra210_sc7_entry.code) +
+				 TEGRA210_SC7_ENTRY_STUB, TEGRA210_PMC_SCRATCH39);
+		tegra210_sc7_entry_start();
+		return 0;
+	}
+
+	/* the power-good/off timers run from the 32 kHz clock in SC7 */
+	ticks = pmc->cpu_good_time * 32768ULL + USEC_PER_SEC - 1;
+	do_div(ticks, USEC_PER_SEC);
+	tegra_pmc_writel(pmc, ticks, PMC_CPUPWRGOOD_TIMER);
+
+	ticks = pmc->cpu_off_time * 32768ULL + USEC_PER_SEC - 1;
+	do_div(ticks, USEC_PER_SEC);
+	tegra_pmc_writel(pmc, ticks, PMC_CPUPWROFF_TIMER);
+
+	/* CPU and core power requests to the PMIC (unless combined) */
+	value = tegra_pmc_readl(pmc, PMC_CNTRL);
+	value &= ~PMC_CNTRL_SIDE_EFFECT_LP0;
+	value |= PMC_CNTRL_CPU_PWRREQ_OE;
+	if (pmc->combined_req)
+		value &= ~PMC_CNTRL_PWRREQ_OE;
+	else
+		value |= PMC_CNTRL_PWRREQ_OE;
+	tegra_pmc_writel(pmc, value, PMC_CNTRL);
+
+	/* how the warm-boot code switches the CPU rail back on */
+	value = tegra_pmc_readl(pmc, PMC_SCRATCH201);
+	if (tegra210_sc7_cpu_max77621)
+		value |= PMC_SCRATCH201_CPU_MAX77621;
+	else
+		value &= ~PMC_SCRATCH201_CPU_MAX77621;
+	tegra_pmc_writel(pmc, value, PMC_SCRATCH201);
+
+	/* where the boot ROM finds the warm-boot code on SC7 exit */
+	tegra_pmc_writel(pmc, tegra210_sc7_code_phys, PMC_SCRATCH1);
+
+	/*
+	 * The SC7 entry code takes over once the CPU rail is off. On resume
+	 * IRAM is empty, so the trusted firmware restarts the BPMP in the halt
+	 * stub of the copy in RAM.
+	 */
+	tegra_pmc_writel(pmc, virt_to_phys(tegra210_sc7_entry.code) + TEGRA210_SC7_ENTRY_STUB,
+			 TEGRA210_PMC_SCRATCH39);
+	tegra210_sc7_entry_start();
+
+	/*
+	 * Latch the wake inputs and clear stale wake status (write-1-to-clear),
+	 * as Google's Pixel C kernel did before SC7. The wake masks and levels
+	 * are already set by .irq_set_wake()/.irq_set_type().
+	 */
+	value = tegra_pmc_readl(pmc, PMC_CNTRL);
+	tegra_pmc_writel(pmc, value | PMC_CNTRL_LATCH_WAKEUPS, PMC_CNTRL);
+	udelay(120);
+	tegra_pmc_writel(pmc, value & ~PMC_CNTRL_LATCH_WAKEUPS, PMC_CNTRL);
+	udelay(120);
+	tegra_pmc_writel(pmc, tegra_pmc_readl(pmc, PMC_WAKE_STATUS), PMC_WAKE_STATUS);
+	tegra_pmc_writel(pmc, tegra_pmc_readl(pmc, PMC_WAKE2_STATUS), PMC_WAKE2_STATUS);
+
+	return 0;
+}
+
+/* also runs when the suspend is aborted after tegra210_pmc_sc7_suspend() */
+static void tegra210_pmc_sc7_resume(void)
+{
+	u32 value;
+
+	if (pm_suspend_target_state != PM_SUSPEND_MEM || !tegra210_sc7_entry.size)
+		return;
+
+	tegra210_sc7_entry_stop();
+
+	/*
+	 * The trusted firmware armed the flow controller to power CPU0 and
+	 * the CPU rail down at CPU0's next WFI, and nothing disarms it when
+	 * the CPU comes back without the SoC having been reset: CPU0 would
+	 * be switched off again the first time it goes idle.
+	 */
+	writel(FLOW_CTRL_CPU0_CSR_IDLE | FLOW_CTRL_CSR_FLAGS,
+	       tegra210_sc7_entry.flow + FLOW_CTRL_CPU0_CSR);
+	writel(FLOW_CTRL_HALT_CPU0_RUN,
+	       tegra210_sc7_entry.flow + FLOW_CTRL_HALT_CPU0_EVENTS);
+	/*
+	 * The cluster is up again: lock it on, as the trusted firmware does
+	 * after a cluster power-up but not on its system suspend path.
+	 */
+	value = readl(tegra210_sc7_entry.flow + FLOW_CTRL_BPMP_CLUSTER_CONTROL);
+	writel(value | FLOW_CTRL_CLUSTER_PWRON_LOCK,
+	       tegra210_sc7_entry.flow + FLOW_CTRL_BPMP_CLUSTER_CONTROL);
+	readl(tegra210_sc7_entry.flow + FLOW_CTRL_CPU0_CSR);
+
+	/* leave deep power-down; the warm-boot flag has done its job */
+	tegra_pmc_writel(pmc, DPD_SAMPLE_DISABLE, DPD_SAMPLE);
+	tegra_pmc_writel(pmc, 0, TEGRA210_PMC_DPD_ENABLE);
+	value = tegra_pmc_readl(pmc, TEGRA210_PMC_SCRATCH0);
+	tegra_pmc_writel(pmc, value & ~PMC_SCRATCH0_WARM_BOOT, TEGRA210_PMC_SCRATCH0);
+}
+
+static struct syscore_ops tegra210_pmc_sc7_syscore = {
+	.suspend = tegra210_pmc_sc7_suspend,
+	.resume = tegra210_pmc_sc7_resume,
+};
+
+static void tegra210_pmc_init(struct tegra_pmc *pmc)
+{
+	struct device_node *np;
+	u32 mode;
+
+	tegra20_pmc_init(pmc);
+
+	/*
+	 * pmc->suspend_mode is only kept on 32-bit ARM (see
+	 * tegra_pm_validate_suspend_mode()): SC7 is used when the DT asks
+	 * for LP0 ("nvidia,suspend-mode" = 0).
+	 */
+	if (of_property_read_u32(pmc->dev->of_node, "nvidia,suspend-mode", &mode) ||
+	    mode != 0)
+		return;
+
+	/*
+	 * tegra20_pmc_init() skips the core power timings for the same
+	 * reason; the boot ROM needs them to bring the core rail back up
+	 * on SC7 exit.
+	 */
+	tegra_pmc_writel(pmc, ((DIV_ROUND_UP(pmc->core_osc_time * 8192, 1000000) << 8) & 0xff00) |
+			 (DIV_ROUND_UP(pmc->core_pmu_time * 32768, 1000000) & 0xff),
+			 PMC_COREPWRGOOD_TIMER);
+	tegra_pmc_writel(pmc, DIV_ROUND_UP(pmc->core_off_time * 32768, 1000000),
+			 PMC_COREPWROFF_TIMER);
+
+	/*
+	 * The CPU rail's regulator, by the trusted firmware's rule: a DFLL in
+	 * I2C mode drives a MAX77621, one in PWM mode an OVR2 regulator.
+	 */
+	np = of_find_compatible_node(NULL, NULL, "nvidia,tegra210-dfll");
+	tegra210_sc7_cpu_max77621 = np && of_device_is_available(np) &&
+				    !of_property_read_bool(np, "nvidia,pwm-to-pmic");
+	of_node_put(np);
+
+	register_pm_notifier(&tegra210_pmc_pm_nb);
+	register_syscore_ops(&tegra210_pmc_sc7_syscore);
+}
+#else
+#define tegra210_pmc_init tegra20_pmc_init
+#endif
+
 static const struct tegra_pmc_soc tegra210_pmc_soc = {
 	.supports_core_domain = false,
 	.num_powergates = ARRAY_SIZE(tegra210_powergates),
@@ -3796,7 +4186,7 @@ static const struct tegra_pmc_soc tegra210_pmc_soc = {
 	.num_pin_descs = ARRAY_SIZE(tegra210_pin_descs),
 	.pin_descs = tegra210_pin_descs,
 	.regs = &tegra20_pmc_regs,
-	.init = tegra20_pmc_init,
+	.init = tegra210_pmc_init,
 	.setup_irq_polarity = tegra20_pmc_setup_irq_polarity,
 	.powergate_set = tegra114_powergate_set,
 	.irq_set_wake = tegra210_pmc_irq_set_wake,
