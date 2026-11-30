@@ -1955,6 +1955,15 @@ static int __maybe_unused tegra_i2c_resume(struct device *dev)
 	int err;
 
 	/*
+	 * The VI controller is initialized by every runtime resume, and it
+	 * can't be accessed yet: host1x, which it sits behind, resumes later.
+	 */
+	if (IS_VI(i2c_dev) && pm_runtime_status_suspended(dev)) {
+		i2c_mark_adapter_resumed(&i2c_dev->adapter);
+		return 0;
+	}
+
+	/*
 	 * We need to ensure that clocks are enabled so that registers can be
 	 * restored in tegra_i2c_init().
 	 */
