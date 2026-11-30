@@ -557,6 +557,24 @@ static void lp855x_remove(struct i2c_client *cl)
 	sysfs_remove_group(&lp->dev->kobj, &lp855x_attr_group);
 }
 
+/*
+ * The chip may have been without power while the system slept and then has
+ * its power-on defaults, with the backlight output off: program it again.
+ */
+static int lp855x_resume(struct device *dev)
+{
+	struct lp855x *lp = dev_get_drvdata(dev);
+	int ret;
+
+	ret = lp855x_configure(lp);
+	if (ret)
+		return ret;
+
+	return backlight_update_status(lp->bl);
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(lp855x_pm_ops, NULL, lp855x_resume);
+
 static const struct of_device_id lp855x_dt_ids[] __maybe_unused = {
 	{ .compatible = "ti,lp8550", },
 	{ .compatible = "ti,lp8551", },
@@ -595,6 +613,7 @@ static struct i2c_driver lp855x_driver = {
 		   .name = "lp855x",
 		   .of_match_table = of_match_ptr(lp855x_dt_ids),
 		   .acpi_match_table = ACPI_PTR(lp855x_acpi_match),
+		   .pm = pm_sleep_ptr(&lp855x_pm_ops),
 		   },
 	.probe = lp855x_probe,
 	.remove = lp855x_remove,
