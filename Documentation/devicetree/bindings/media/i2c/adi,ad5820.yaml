@@ -32,6 +32,11 @@ properties:
   VANA-supply:
     description: supply of voltage for VANA pin
 
+  VIO-supply:
+    description:
+      Supply the I2C lines are pulled up to, where that is a camera rail
+      that is switched off together with the sensor.
+
 required:
   - compatible
   - reg
