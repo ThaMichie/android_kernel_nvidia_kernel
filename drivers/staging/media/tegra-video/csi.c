@@ -259,6 +259,22 @@ static unsigned int csi_get_pixel_rate(struct tegra_csi_channel *csi_chan)
 	return 0;
 }
 
+/* bit rate on one data lane: both clock edges carry a bit */
+static unsigned int csi_get_lane_bit_rate(struct tegra_csi_channel *csi_chan)
+{
+	struct tegra_vi_channel *chan;
+	struct v4l2_subdev *src_subdev;
+	struct v4l2_ctrl *ctrl;
+
+	chan = v4l2_get_subdev_hostdata(&csi_chan->subdev);
+	src_subdev = tegra_channel_get_remote_source_subdev(chan);
+	ctrl = v4l2_ctrl_find(src_subdev->ctrl_handler, V4L2_CID_LINK_FREQ);
+	if (ctrl && ctrl->type == V4L2_CTRL_TYPE_INTEGER_MENU)
+		return 2 * ctrl->qmenu_int[v4l2_ctrl_g_ctrl(ctrl)];
+
+	return 0;
+}
+
 void tegra_csi_calc_settle_time(struct tegra_csi_channel *csi_chan,
 				u8 csi_port_num,
 				u8 *clk_settle_time,
@@ -267,6 +283,7 @@ void tegra_csi_calc_settle_time(struct tegra_csi_channel *csi_chan,
 	struct tegra_csi *csi = csi_chan->csi;
 	unsigned int cil_clk_mhz;
 	unsigned int pix_clk_mhz;
+	unsigned int bit_rate_mhz;
 	int clk_idx = (csi_port_num >> 1) + 1;
 
 	cil_clk_mhz = clk_get_rate(csi->clks[clk_idx].clk) / MHZ;
@@ -293,9 +310,12 @@ void tegra_csi_calc_settle_time(struct tegra_csi_channel *csi_chan,
 	 * 85ns + 6UI < (Ths-settle-prog + 5) * lp_clk_period < 145ns + 10UI
 	 * midpoint = 115ns + 8UI
 	 */
-	if (pix_clk_mhz)
+	bit_rate_mhz = csi_get_lane_bit_rate(csi_chan) / MHZ;
+	if (!bit_rate_mhz)
+		bit_rate_mhz = 2 * pix_clk_mhz;
+	if (bit_rate_mhz)
 		*ths_settle_time = (115 * cil_clk_mhz + 8000 * cil_clk_mhz
-				   / (2 * pix_clk_mhz) - 5000) / 1000;
+				   / bit_rate_mhz - 5000) / 1000;
 }
 
 static int tegra_csi_enable_stream(struct v4l2_subdev *subdev)
