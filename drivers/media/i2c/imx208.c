@@ -13,8 +13,16 @@
 
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
+#include <media/v4l2-fwnode.h>
 
 #define IMX208_REG_MODE_SELECT		0x0100
+
+/* Line length, in units of two pixel periods per data lane */
+#define IMX208_REG_LINE_LENGTH		0x0342
+
+/* CSI-2 output: bit 0 selects one data lane instead of two */
+#define IMX208_REG_CSI_LANES		0x3301
+#define IMX208_CSI_ONE_LANE		BIT(0)
 #define IMX208_MODE_STANDBY		0x00
 #define IMX208_MODE_STREAMING		0x01
 
@@ -216,7 +224,7 @@ static const int imx208_test_pattern_val[] = {
 #define IMX208_LINK_FREQ_96MHZ		(96ULL * IMX208_MHZ)
 
 #define IMX208_DATA_RATE_DOUBLE		2
-#define IMX208_NUM_OF_LANES		2
+#define IMX208_MAX_LANES		2
 #define IMX208_PIXEL_BITS		10
 
 enum {
@@ -226,11 +234,11 @@ enum {
 
 /*
  * pixel_rate = link_freq * data-rate * nr_of_lanes / bits_per_sample
- * data rate => double data rate; number of lanes => 2; bits per pixel => 10
+ * data rate => double data rate; number of lanes => 1 or 2; bits per pixel => 10
  */
-static u64 link_freq_to_pixel_rate(u64 f)
+static u64 link_freq_to_pixel_rate(u64 f, unsigned int lanes)
 {
-	f *= IMX208_DATA_RATE_DOUBLE * IMX208_NUM_OF_LANES;
+	f *= IMX208_DATA_RATE_DOUBLE * lanes;
 	do_div(f, IMX208_PIXEL_BITS);
 
 	return f;
@@ -295,6 +303,13 @@ struct imx208 {
 	bool dt_power;
 	struct regulator_bulk_data supplies[IMX208_NUM_SUPPLIES];
 	struct gpio_desc *reset_gpio;
+
+	/* CSI-2 data lanes in use */
+	unsigned int lanes;
+
+	/* the modes this lane count can stream */
+	const struct imx208_mode *modes;
+	unsigned int num_modes;
 
 	struct v4l2_subdev sd;
 	struct media_pad pad;
@@ -421,12 +436,13 @@ static int imx208_write_regs(struct imx208 *imx208,
 /* Open sub-device */
 static int imx208_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 {
+	struct imx208 *imx208 = to_imx208(sd);
 	struct v4l2_mbus_framefmt *try_fmt =
 		v4l2_subdev_state_get_format(fh->state, 0);
 
 	/* Initialize try_fmt */
-	try_fmt->width = supported_modes[0].width;
-	try_fmt->height = supported_modes[0].height;
+	try_fmt->width = imx208->modes[0].width;
+	try_fmt->height = imx208->modes[0].height;
 	try_fmt->code = MEDIA_BUS_FMT_SRGGB10_1X10;
 	try_fmt->field = V4L2_FIELD_NONE;
 
@@ -545,15 +561,15 @@ static int imx208_enum_frame_size(struct v4l2_subdev *sd,
 {
 	struct imx208 *imx208 = to_imx208(sd);
 
-	if (fse->index >= ARRAY_SIZE(supported_modes))
+	if (fse->index >= imx208->num_modes)
 		return -EINVAL;
 
 	if (fse->code != imx208_get_format_code(imx208))
 		return -EINVAL;
 
-	fse->min_width = supported_modes[fse->index].width;
+	fse->min_width = imx208->modes[fse->index].width;
 	fse->max_width = fse->min_width;
-	fse->min_height = supported_modes[fse->index].height;
+	fse->min_height = imx208->modes[fse->index].height;
 	fse->max_height = fse->min_height;
 
 	return 0;
@@ -611,8 +627,8 @@ static int imx208_set_pad_format(struct v4l2_subdev *sd,
 	mutex_lock(&imx208->imx208_mx);
 
 	fmt->format.code = imx208_get_format_code(imx208);
-	mode = v4l2_find_nearest_size(supported_modes,
-				      ARRAY_SIZE(supported_modes), width, height,
+	mode = v4l2_find_nearest_size(imx208->modes,
+				      imx208->num_modes, width, height,
 				      fmt->format.width, fmt->format.height);
 	imx208_mode_to_pad_format(imx208, mode, fmt);
 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
@@ -621,7 +637,7 @@ static int imx208_set_pad_format(struct v4l2_subdev *sd,
 		imx208->cur_mode = mode;
 		__v4l2_ctrl_s_ctrl(imx208->link_freq, mode->link_freq_index);
 		link_freq = link_freq_menu_items[mode->link_freq_index];
-		pixel_rate = link_freq_to_pixel_rate(link_freq);
+		pixel_rate = link_freq_to_pixel_rate(link_freq, imx208->lanes);
 		__v4l2_ctrl_s_ctrl_int64(imx208->pixel_rate, pixel_rate);
 		/* Update limits and set FPS to default */
 		vblank_def = imx208->cur_mode->vts_def -
@@ -671,6 +687,38 @@ static int imx208_identify_module(struct imx208 *imx208)
 	return 0;
 }
 
+/*
+ * The mode tables are for two data lanes. On one lane the same data needs a line
+ * twice as long: the pixel rate and the frame rate halve, the line length in
+ * pixels (and so the horizontal blanking) stays what it was.
+ */
+static int imx208_set_one_lane(struct imx208 *imx208,
+			       const struct imx208_reg_list *reg_list)
+{
+	u32 line_length = 0, csi = 0;
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < reg_list->num_of_regs; i++) {
+		const struct imx208_reg *reg = &reg_list->regs[i];
+
+		if (reg->address == IMX208_REG_LINE_LENGTH)
+			line_length |= reg->val << 8;
+		else if (reg->address == IMX208_REG_LINE_LENGTH + 1)
+			line_length |= reg->val;
+		else if (reg->address == IMX208_REG_CSI_LANES)
+			csi = reg->val;
+	}
+
+	ret = imx208_write_reg(imx208, IMX208_REG_LINE_LENGTH, 2,
+			       line_length * 2);
+	if (ret)
+		return ret;
+
+	return imx208_write_reg(imx208, IMX208_REG_CSI_LANES, 1,
+				csi | IMX208_CSI_ONE_LANE);
+}
+
 /* Start streaming */
 static int imx208_start_streaming(struct imx208 *imx208)
 {
@@ -701,6 +749,15 @@ static int imx208_start_streaming(struct imx208 *imx208)
 	if (ret) {
 		dev_err(imx208->dev, "%s failed to set mode\n", __func__);
 		return ret;
+	}
+
+	if (imx208->lanes == 1) {
+		ret = imx208_set_one_lane(imx208, reg_list);
+		if (ret) {
+			dev_err(imx208->dev, "%s failed to set one lane\n",
+				__func__);
+			return ret;
+		}
 	}
 
 	/* Apply customized values from user */
@@ -886,9 +943,11 @@ static int imx208_init_controls(struct imx208 *imx208)
 	if (imx208->link_freq)
 		imx208->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 
-	pixel_rate_max = link_freq_to_pixel_rate(link_freq_menu_items[0]);
+	pixel_rate_max = link_freq_to_pixel_rate(link_freq_menu_items[0],
+						 imx208->lanes);
 	pixel_rate_min =
-		link_freq_to_pixel_rate(link_freq_menu_items[ARRAY_SIZE(link_freq_menu_items) - 1]);
+		link_freq_to_pixel_rate(link_freq_menu_items[ARRAY_SIZE(link_freq_menu_items) - 1],
+					imx208->lanes);
 	/* By default, PIXEL_RATE is read only */
 	imx208->pixel_rate = v4l2_ctrl_new_std(ctrl_hdlr, &imx208_ctrl_ops,
 					       V4L2_CID_PIXEL_RATE,
@@ -1007,6 +1066,7 @@ static DEFINE_RUNTIME_DEV_PM_OPS(imx208_pm_ops, imx208_power_off,
 
 static int imx208_probe(struct i2c_client *client)
 {
+	struct fwnode_handle *ep;
 	struct imx208 *imx208;
 	unsigned long freq;
 	int ret;
@@ -1029,6 +1089,41 @@ static int imx208_probe(struct i2c_client *client)
 		return dev_err_probe(imx208->dev, -EINVAL,
 				     "external clock %lu is not supported\n",
 				     freq);
+
+	/* two data lanes unless the endpoint says one */
+	imx208->lanes = IMX208_MAX_LANES;
+	ep = fwnode_graph_get_next_endpoint(dev_fwnode(imx208->dev), NULL);
+	if (ep) {
+		struct v4l2_fwnode_endpoint cfg = {
+			.bus_type = V4L2_MBUS_CSI2_DPHY,
+		};
+
+		ret = v4l2_fwnode_endpoint_parse(ep, &cfg);
+		fwnode_handle_put(ep);
+		if (ret)
+			return dev_err_probe(imx208->dev, ret,
+					     "failed to parse the endpoint\n");
+		if (cfg.bus.mipi_csi2.num_data_lanes > IMX208_MAX_LANES)
+			return dev_err_probe(imx208->dev, -EINVAL,
+					     "%u data lanes are not supported\n",
+					     cfg.bus.mipi_csi2.num_data_lanes);
+		if (cfg.bus.mipi_csi2.num_data_lanes)
+			imx208->lanes = cfg.bus.mipi_csi2.num_data_lanes;
+	}
+
+	/*
+	 * On one lane the full-size mode can't be read out: the doubled line gives
+	 * the data the time it needs on the lane, but the sensor still reads each
+	 * line into its line buffer at the two-lane rate and overruns it (scrambled
+	 * lines, no CSI-2 errors), and it keeps its PLL dividers, so the readout
+	 * can't be slowed. The binned mode (half the pixels per line) fits.
+	 */
+	imx208->modes = supported_modes;
+	imx208->num_modes = ARRAY_SIZE(supported_modes);
+	if (imx208->lanes == 1) {
+		imx208->modes = &supported_modes[ARRAY_SIZE(supported_modes) - 1];
+		imx208->num_modes = 1;
+	}
 
 	imx208->dt_power = !is_acpi_node(dev_fwnode(imx208->dev));
 	if (imx208->dt_power) {
@@ -1069,7 +1164,7 @@ static int imx208_probe(struct i2c_client *client)
 	}
 
 	/* Set default mode to max resolution */
-	imx208->cur_mode = &supported_modes[0];
+	imx208->cur_mode = &imx208->modes[0];
 
 	ret = imx208_init_controls(imx208);
 	if (ret) {
