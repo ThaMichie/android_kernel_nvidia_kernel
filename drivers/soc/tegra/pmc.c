@@ -2413,6 +2413,13 @@ static int tegra210_pmc_irq_set_wake(struct irq_data *data, unsigned int on)
 
 	tegra_pmc_writel(pmc, value, offset);
 
+	/*
+	 * The interrupt controllers as well: they wake the CPU from sleep
+	 * states in which the PMC's wake logic isn't used.
+	 */
+	if (data->parent_data && data->parent_data->chip)
+		irq_chip_set_wake_parent(data, on);
+
 	return 0;
 }
 
