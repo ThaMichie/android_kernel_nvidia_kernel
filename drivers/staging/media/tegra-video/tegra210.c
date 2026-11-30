@@ -529,9 +529,21 @@ static void tegra_channel_capture_done(struct tegra_vi_channel *chan,
 		}
 	}
 
-	if (capture_timedout)
+	if (capture_timedout) {
 		dev_err_ratelimited(&chan->video.dev,
-				    "MW_ACK_DONE syncpt timeout: %d\n", ret);
+				    "MW_ACK_DONE syncpt timeout: %d (VI CSI error status 0x%08x, syncpt error 0x%08x)\n",
+				    ret, vi_csi_read(chan, chan->portnos[0], TEGRA_VI_CSI_ERROR_STATUS),
+				    tegra_vi_read(chan, TEGRA_VI_CFG_VI_INCR_SYNCPT_ERROR));
+		/*
+		 * Frames that start but never finish writing come back as errors and
+		 * would be queued again without end: give up after the same number of
+		 * retries as for missing frame starts.
+		 */
+		if (++chan->mw_ack_timeouts > chan->syncpt_timeout_retry)
+			vb2_queue_error(&chan->queue);
+	} else {
+		chan->mw_ack_timeouts = 0;
+	}
 	release_buffer(chan, buf, state);
 }
 
@@ -649,6 +661,7 @@ static int tegra210_vi_start_streaming(struct vb2_queue *vq, u32 count)
 		goto error_set_stream;
 
 	chan->sequence = 0;
+	chan->mw_ack_timeouts = 0;
 
 	/* start kthreads to capture data to buffer and return them */
 	chan->kthread_start_capture = kthread_run(chan_capture_kthread_start,
