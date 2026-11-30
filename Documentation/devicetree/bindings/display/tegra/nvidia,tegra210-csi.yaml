@@ -43,6 +43,68 @@ properties:
   power-domains:
     maxItems: 1
 
+  "#address-cells":
+    const: 1
+
+  "#size-cells":
+    const: 0
+
+patternProperties:
+  "^channel@[0-5]$":
+    type: object
+    additionalProperties: false
+    description:
+      A CSI channel with a sensor connected to it. The unit address is the
+      first CSI port the channel uses (0 = A ... 5 = F); a channel with
+      more than two data lanes also uses the port after it.
+
+    properties:
+      reg:
+        maximum: 5
+
+      nvidia,mipi-calibrate:
+        $ref: /schemas/types.yaml#/definitions/phandle-array
+        description:
+          The MIPI pad calibration block and the pads of this channel that
+          it calibrates when streaming starts.
+        items:
+          - items:
+              - description: phandle to the MIPI pad calibration block
+              - description: bitmask of the pads to calibrate
+
+      "#address-cells":
+        const: 1
+
+      "#size-cells":
+        const: 0
+
+      port@0:
+        $ref: /schemas/graph.yaml#/$defs/port-base
+        unevaluatedProperties: false
+        description: Input from the sensor.
+
+        properties:
+          endpoint:
+            $ref: /schemas/media/video-interfaces.yaml#
+            unevaluatedProperties: false
+
+            properties:
+              data-lanes:
+                minItems: 1
+                maxItems: 4
+
+            required:
+              - data-lanes
+
+      port@1:
+        $ref: /schemas/graph.yaml#/properties/port
+        description: Output to the VI.
+
+    required:
+      - reg
+      - port@0
+      - port@1
+
 additionalProperties: false
 
 required:
