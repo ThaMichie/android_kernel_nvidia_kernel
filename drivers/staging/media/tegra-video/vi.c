@@ -1648,6 +1648,18 @@ static int tegra_vi_graph_notify_complete(struct v4l2_async_notifier *notifier)
 	subdev = tegra_channel_get_remote_source_subdev(chan);
 	v4l2_set_subdev_hostdata(subdev, chan);
 
+	/*
+	 * Device nodes for the sub-devices that want one. A lens has no pads and
+	 * no other way to userspace: its controls aren't inherited by the video
+	 * node as the sensor's are.
+	 */
+	ret = v4l2_device_register_subdev_nodes(chan->video.v4l2_dev);
+	if (ret < 0) {
+		dev_err(vi->dev,
+			"failed to register subdev nodes: %d\n", ret);
+		goto unregister_video;
+	}
+
 	return 0;
 
 unregister_video:
