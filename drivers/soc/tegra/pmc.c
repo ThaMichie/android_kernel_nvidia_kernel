@@ -4158,6 +4158,34 @@ static void tegra210_pmc_sc7_resume(void)
 	       tegra210_sc7_entry.flow + FLOW_CTRL_BPMP_CLUSTER_CONTROL);
 	readl(tegra210_sc7_entry.flow + FLOW_CTRL_CPU0_CSR);
 
+	/*
+	 * GPIO wake events: the GPIO controller was off and has not seen what
+	 * the PMC woke up on. Run those interrupts; they stay pending until
+	 * device interrupts are resumed.
+	 */
+	if (!(tegra210_sc7_entry.options & TEGRA210_SC7_ENTRY_CPU_RAIL_ONLY)) {
+		u32 status[2], mask[2];
+		unsigned int i;
+
+		status[0] = tegra_pmc_readl(pmc, PMC_WAKE_STATUS);
+		status[1] = tegra_pmc_readl(pmc, PMC_WAKE2_STATUS);
+		mask[0] = tegra_pmc_readl(pmc, PMC_WAKE_MASK);
+		mask[1] = tegra_pmc_readl(pmc, PMC_WAKE2_MASK);
+		tegra_pmc_writel(pmc, status[0], PMC_WAKE_STATUS);
+		tegra_pmc_writel(pmc, status[1], PMC_WAKE2_STATUS);
+
+		for (i = 0; i < pmc->soc->num_wake_events; i++) {
+			const struct tegra_wake_event *event = &pmc->soc->wake_events[i];
+
+			if (event->gpio.instance == UINT_MAX)
+				continue;
+
+			if (status[event->id / 32] & mask[event->id / 32] &
+			    BIT(event->id % 32))
+				generic_handle_domain_irq(pmc->domain, event->id);
+		}
+	}
+
 	/* leave deep power-down; the warm-boot flag has done its job */
 	tegra_pmc_writel(pmc, DPD_SAMPLE_DISABLE, DPD_SAMPLE);
 	tegra_pmc_writel(pmc, 0, TEGRA210_PMC_DPD_ENABLE);
