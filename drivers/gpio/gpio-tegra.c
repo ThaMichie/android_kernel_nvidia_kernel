@@ -482,6 +482,11 @@ static int tegra_gpio_resume(struct device *dev)
 
 		for (p = 0; p < ARRAY_SIZE(bank->oe); p++) {
 			unsigned int gpio = (b << 5) | (p << 3);
+			bool lost;
+
+			/* was the controller powered down? */
+			lost = tegra_gpio_readl(tgi, GPIO_CNF(tgi, gpio)) !=
+			       bank->cnf[p];
 
 			tegra_gpio_writel(tgi, bank->cnf[p],
 					  GPIO_CNF(tgi, gpio));
@@ -499,6 +504,15 @@ static int tegra_gpio_resume(struct device *dev)
 					  GPIO_OE(tgi, gpio));
 			tegra_gpio_writel(tgi, bank->int_lvl[p],
 					  GPIO_INT_LVL(tgi, gpio));
+			/*
+			 * Restoring a controller that was powered down makes
+			 * its edge detectors latch: that is not an interrupt.
+			 */
+			if (lost) {
+				tegra_gpio_readl(tgi, GPIO_INT_LVL(tgi, gpio));
+				tegra_gpio_writel(tgi, 0xff,
+						  GPIO_INT_CLR(tgi, gpio));
+			}
 			tegra_gpio_writel(tgi, bank->int_enb[p],
 					  GPIO_INT_ENB(tgi, gpio));
 		}
