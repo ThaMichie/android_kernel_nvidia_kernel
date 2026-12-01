@@ -1921,9 +1921,8 @@ static int tegra_vi_probe(struct platform_device *pdev)
 
 	vi->vdd = devm_regulator_get(&pdev->dev, "avdd-dsi-csi");
 	if (IS_ERR(vi->vdd)) {
-		ret = PTR_ERR(vi->vdd);
-		dev_err(&pdev->dev, "failed to get VDD supply: %d\n", ret);
-		return ret;
+		return dev_err_probe(&pdev->dev, PTR_ERR(vi->vdd),
+				     "failed to get VDD supply\n");
 	}
 
 	if (!pdev->dev.pm_domain) {
