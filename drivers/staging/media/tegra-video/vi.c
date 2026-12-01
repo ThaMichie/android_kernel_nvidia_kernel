@@ -1596,6 +1596,14 @@ static int tegra_vi_graph_notify_complete(struct v4l2_async_notifier *notifier)
 	dev_dbg(vi->dev, "notify complete, all subdevs registered\n");
 
 	/*
+	 * A sub-device that was unbound and is bound again completes the graph
+	 * once more. The channel is set up already: only that sub-device's node
+	 * is missing.
+	 */
+	if (video_is_registered(&chan->video))
+		return v4l2_device_register_subdev_nodes(chan->video.v4l2_dev);
+
+	/*
 	 * Video device node should be created at the end of all the device
 	 * related initialization/setup.
 	 * Current video_register_device() does both initialize and register
