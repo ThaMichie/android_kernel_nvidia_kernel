@@ -24,6 +24,7 @@
 #include <linux/pm.h>
 #include <linux/property.h>
 #include <linux/seq_file.h>
+#include <linux/syscore_ops.h>
 
 #define GPIO_BANK(x)		((x) >> 5)
 #define GPIO_PORT(x)		(((x) >> 3) & 0x3)
@@ -472,9 +473,10 @@ static int tegra_gpio_populate_parent_fwspec(struct gpio_chip *chip,
 }
 
 #ifdef CONFIG_PM_SLEEP
-static int tegra_gpio_resume(struct device *dev)
+static struct tegra_gpio_info *tegra_gpio_syscore_tgi;
+
+static void tegra_gpio_restore(struct tegra_gpio_info *tgi)
 {
-	struct tegra_gpio_info *tgi = dev_get_drvdata(dev);
 	unsigned int b, p;
 
 	for (b = 0; b < tgi->bank_count; b++) {
@@ -519,6 +521,34 @@ static int tegra_gpio_resume(struct device *dev)
 	}
 
 	tgi->suspended = false;
+}
+
+/*
+ * After a sleep that powered the controller down, the pads still hold their
+ * levels: they are parked until the pin controller clears that in its noirq
+ * resume, which runs before this controller's. Restoring only then would leave
+ * every output undriven in between, long enough to reset what an enable line
+ * holds on. Syscore operations resume before any device.
+ */
+static void tegra_gpio_syscore_resume(void)
+{
+	struct tegra_gpio_info *tgi = tegra_gpio_syscore_tgi;
+
+	if (tgi && tgi->suspended)
+		tegra_gpio_restore(tgi);
+}
+
+static struct syscore_ops tegra_gpio_syscore_ops = {
+	.resume = tegra_gpio_syscore_resume,
+};
+
+/* suspend-to-idle has no syscore stage */
+static int tegra_gpio_resume(struct device *dev)
+{
+	struct tegra_gpio_info *tgi = dev_get_drvdata(dev);
+
+	if (tgi->suspended)
+		tegra_gpio_restore(tgi);
 
 	return 0;
 }
@@ -828,6 +858,11 @@ static int tegra_gpio_probe(struct platform_device *pdev)
 		return ret;
 
 	tegra_gpio_debuginit(tgi);
+
+#ifdef CONFIG_PM_SLEEP
+	tegra_gpio_syscore_tgi = tgi;
+	register_syscore_ops(&tegra_gpio_syscore_ops);
+#endif
 
 	return 0;
 }
