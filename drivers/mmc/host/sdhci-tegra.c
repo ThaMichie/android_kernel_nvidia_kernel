@@ -994,7 +994,14 @@ static void tegra_sdhci_post_tuning(struct sdhci_host *host)
 static int tegra_sdhci_execute_hw_tuning(struct mmc_host *mmc, u32 opcode)
 {
 	struct sdhci_host *host = mmc_priv(mmc);
+	u32 val;
 	int err;
+
+	/* the tap is the hardware's again (a resume may have taken it over) */
+	val = sdhci_readl(host, SDHCI_VNDR_TUN_CTRL0_0);
+	if (!(val & SDHCI_VNDR_TUN_CTRL0_TUN_HW_TAP))
+		sdhci_writel(host, val | SDHCI_VNDR_TUN_CTRL0_TUN_HW_TAP,
+			     SDHCI_VNDR_TUN_CTRL0_0);
 
 	err = sdhci_execute_tuning(mmc, opcode);
 	if (!err && !host->tuning_err)
@@ -1489,7 +1496,8 @@ static const struct sdhci_pltfm_data sdhci_tegra210_pdata = {
 		  SDHCI_QUIRK_NO_HISPD_BIT |
 		  SDHCI_QUIRK_BROKEN_ADMA_ZEROLEN_DESC |
 		  SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN,
-	.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
+	.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN |
+		   SDHCI_QUIRK2_HOST_OFF_CARD_ON,
 	.ops  = &tegra210_sdhci_ops,
 };
 
@@ -1894,6 +1902,38 @@ static int sdhci_tegra_resume(struct device *dev)
 	ret = sdhci_resume_host(host);
 	if (ret)
 		goto disable_clk;
+
+	/*
+	 * A card that kept its power is still in the bus mode it was in, while
+	 * the controller may be back at its reset state (Tegra210 deep sleep).
+	 * sdhci_resume_host() programs the ios again for that case. The
+	 * signalling voltage is not part of the ios, and the card has to be
+	 * reachable with the tap of the last tuning before a new tuning can
+	 * run: a card with its bus asleep (brcmfmac does that) has to be woken
+	 * with a CMD52 first.
+	 */
+	if ((host->mmc->pm_flags & MMC_PM_KEEP_POWER) &&
+	    (host->quirks2 & SDHCI_QUIRK2_HOST_OFF_CARD_ON)) {
+		struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
+		struct sdhci_tegra *tegra_host = sdhci_pltfm_priv(pltfm_host);
+
+		ret = host->mmc->ops->start_signal_voltage_switch(host->mmc,
+								  &host->mmc->ios);
+		if (ret)
+			dev_warn(dev, "signalling voltage not restored: %d\n", ret);
+		if (tegra_host->tuned_tap_delay && host->mmc->can_retune) {
+			u32 val = sdhci_readl(host, SDHCI_VNDR_TUN_CTRL0_0);
+
+			/*
+			 * In a tunable mode the tap is the hardware's and a
+			 * write to it is ignored: take it over until the
+			 * next tuning.
+			 */
+			sdhci_writel(host, val & ~SDHCI_VNDR_TUN_CTRL0_TUN_HW_TAP,
+				     SDHCI_VNDR_TUN_CTRL0_0);
+			tegra_sdhci_set_tap(host, tegra_host->tuned_tap_delay);
+		}
+	}
 
 	if (host->mmc->caps2 & MMC_CAP2_CQE) {
 		ret = cqhci_resume(host->mmc);
