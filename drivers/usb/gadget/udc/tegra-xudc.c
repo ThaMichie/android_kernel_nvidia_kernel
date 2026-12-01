@@ -2606,7 +2606,11 @@ static void tegra_xudc_handle_ep0_setup_packet(struct tegra_xudc *xudc,
 		ret = tegra_xudc_ep0_delegate_req(xudc, ctrl);
 
 	if (ret < 0) {
-		dev_warn(xudc->dev, "setup request failed: %d\n", ret);
+		dev_dbg(xudc->dev,
+			"setup request stalled: %d (bRequestType %#x bRequest %#x wValue %#x wIndex %#x wLength %u)\n",
+			ret, ctrl->bRequestType, ctrl->bRequest,
+			le16_to_cpu(ctrl->wValue), le16_to_cpu(ctrl->wIndex),
+			le16_to_cpu(ctrl->wLength));
 		xudc->setup_state = WAIT_FOR_SETUP;
 		ep_halt(xudc, 0);
 	}
