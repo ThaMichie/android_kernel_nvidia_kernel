@@ -310,6 +310,13 @@ int gk20a_devfreq_resume(struct device *dev)
 	if (!gdevfreq || !gdevfreq->devfreq)
 		return 0;
 
+	/*
+	 * The GPU may have lost power: the load counters are then back at their
+	 * reset state, count nothing, and that reads as a fully busy GPU.
+	 */
+	gk20a_pmu_init_perfmon_counter(gdevfreq);
+	gk20a_devfreq_reset(gdevfreq);
+
 	return devfreq_resume_device(gdevfreq->devfreq);
 }
 
