@@ -37,6 +37,9 @@
   cancel_delayed_work_sync
   cancel_work_sync
   capable
+  cdev_device_add
+  cdev_device_del
+  cdev_init
   cec_allocate_adapter
   cec_delete_adapter
   cec_fill_conn_info_from_drm
@@ -396,6 +399,7 @@
   get_cpu_device
   get_device
   get_device_system_crosststamp
+  get_free_pages_noprof
   get_random_bytes
   gpiochip_disable_irq
   gpiochip_enable_irq
@@ -449,6 +453,7 @@
   i2c_smbus_read_i2c_block_data
   i2c_smbus_write_byte_data
   i2c_smbus_xfer
+  __i2c_transfer
   i2c_transfer
   i2c_transfer_buffer_flags
   i2c_verify_client
@@ -467,6 +472,7 @@
   iio_push_to_buffers
   iio_trigger_notify_done
   init_iova_domain
+  __init_rwsem
   __init_swait_queue_head
   init_wait_entry
   __init_waitqueue_head
@@ -548,13 +554,16 @@
   __mdiobus_write
   mdiobus_write
   mem_alloc_profiling_key
+  memchr_inv
   memcpy
   memcpy_fromio
   memcpy_toio
   memdup_user
   memmove
+  memremap
   memset
   memstart_addr
+  memunmap
   mipi_dsi_attach
   mipi_dsi_detach
   mipi_dsi_driver_register_full
@@ -786,7 +795,6 @@
   regulator_enable_regmap
   regulator_get
   regulator_get_voltage_sel_regmap
-  regulator_is_enabled
   regulator_is_enabled_regmap
   regulator_list_voltage_linear
   regulator_map_voltage_linear
@@ -818,10 +826,12 @@
   schedule_timeout
   scnprintf
   seq_lseek
+  seq_open
   seq_printf
   seq_putc
   __seq_puts
   seq_read
+  seq_release
   seq_write
   sg_alloc_table
   sg_free_table
@@ -961,6 +971,7 @@
   __trace_trigger_soft_disabled
   try_module_get
   __udelay
+  unregister_chrdev_region
   unregister_inet6addr_notifier
   unregister_inetaddr_notifier
   unregister_netdev
@@ -1236,7 +1247,6 @@
 
 # required by cros_ec.ko
   blocking_notifier_call_chain
-  __init_rwsem
 
 # required by cros_ec_chardev.ko
   do_wait_intr
@@ -1394,15 +1404,11 @@
 # required by i2c-dev.ko
   bus_register_notifier
   bus_unregister_notifier
-  cdev_device_add
-  cdev_device_del
-  cdev_init
   device_for_each_child
   i2c_bus_type
   i2c_for_each_dev
   i2c_get_adapter
   register_chrdev_region
-  unregister_chrdev_region
 
 # required by i2c-hid.ko
   drm_is_panel_follower
@@ -1418,7 +1424,6 @@
 
 # required by i2c-mux.ko
   __i2c_smbus_xfer
-  __i2c_transfer
   rt_mutex_lock
   rt_mutex_trylock
   rt_mutex_unlock
@@ -1914,8 +1919,6 @@
   pci_pio_to_address
   seq_list_next
   seq_list_start
-  seq_open
-  seq_release
   tegra_powergate_power_on
 
 # required by pcie-tegra194.ko
@@ -1999,6 +2002,7 @@
 
 # required by pwm_bl.ko
   gpiod_direction_output
+  regulator_is_enabled
 
 # required by r8169.ko
   csum_ipv6_magic
@@ -2102,7 +2106,6 @@
 
 # required by rtw89_core.ko
   get_random_u32
-  memchr_inv
   rfkill_pause_polling
 
 # required by sdhci-tegra.ko
@@ -2543,7 +2546,6 @@
   drm_rotation_simplify
   drm_simple_encoder_init
   drm_timeout_abs_to_jiffies
-  get_free_pages_noprof
   get_task_pid
   hdmi_audio_infoframe_init
   hdmi_audio_infoframe_pack
@@ -2621,8 +2623,6 @@
   icc_provider_init
   icc_provider_register
   icc_sync_state
-  memremap
-  memunmap
   of_reserved_mem_device_init_by_name
   of_reserved_mem_device_release
   simple_attr_open
@@ -2658,6 +2658,25 @@
   cec_notifier_cec_adap_unregister
   cec_notifier_parse_hdmi_phandle
   __devm_request_region
+
+# required by tpm.ko
+  alloc_chrdev_region
+  compat_only_sysfs_link_entry_to_kobj
+  devm_memremap
+  down_read
+  down_write
+  efi_tpm_final_log_size
+  hash_digest_size
+  hwrng_register
+  hwrng_unregister
+  idr_replace
+  of_reserved_mem_region_to_resource
+  pm_suspend_global_flags
+  securityfs_create_dir
+  securityfs_create_file
+  securityfs_remove
+  up_read
+  up_write
 
 # required by ucsi_ccg.ko
   hex2bin
