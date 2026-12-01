@@ -125,11 +125,17 @@ static const struct imx208_reg pll_ctrl_reg[] = {
 	{0x303C, 0x3C},
 };
 
-/* 24 MHz input: 24 / 4 * 128 = 768 MHz, the same VCO as 19.2 / 2 * 80 */
+/*
+ * 24 MHz input: 24 / 4 * 128 = 768 MHz, the same VCO as 19.2 / 2 * 80. 0x303C
+ * follows the input clock (0x3C at 19.2 MHz; Google's Pixel C driver, at 24 MHz,
+ * writes 0x4B = 0x3C * 24 / 19.2) and so does 0x30A4 there; with the 19.2 MHz value
+ * the front camera's CSI packets arrived with header errors.
+ */
 static const struct imx208_reg pll_ctrl_reg_24mhz[] = {
 	{0x0305, 0x04},
 	{0x0307, 0x80},
-	{0x303C, 0x3C},
+	{0x303C, 0x4B},
+	{0x30A4, 0x02},
 };
 
 static const char * const imx208_supply_names[] = {
