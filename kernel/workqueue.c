@@ -1768,7 +1768,14 @@ static bool pwq_tryinc_nr_active(struct pool_workqueue *pwq, bool fill)
 	 * pwq_dec_nr_active() can only maintain the concurrency level but not
 	 * increase it. This is indicated by @fill.
 	 */
-	if (!list_empty(&pwq->pending_node) && likely(!fill))
+	/*
+	 * That only holds while $nna is full. @pwq may be on pending_pwqs with
+	 * its inactive work items cancelled, and if $nna->max was zero then
+	 * (frozen) and has been raised since, no pwq_dec_nr_active() is coming
+	 * to take it off: waiting would be for ever.
+	 */
+	if (!list_empty(&pwq->pending_node) && likely(!fill) &&
+	    atomic_read(&nna->nr) >= READ_ONCE(nna->max))
 		goto out;
 
 	obtained = tryinc_node_nr_active(nna);
