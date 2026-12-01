@@ -480,6 +480,9 @@ static int max8973_thermal_init(struct max8973_chip *mchip)
 					    &max77621_tz_ops);
 	if (IS_ERR(tzd)) {
 		ret = PTR_ERR(tzd);
+		/* no thermal zone uses this sensor: nothing to register */
+		if (ret == -ENODEV)
+			return 0;
 		dev_err(mchip->dev, "Failed to register thermal sensor: %d\n",
 			ret);
 		return ret;
