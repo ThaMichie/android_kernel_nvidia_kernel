@@ -40,6 +40,12 @@ struct ad5823_device {
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *focus;
 	struct regulator *vana;
+	/*
+	 * Optional: the rail the I2C lines are pulled up to, where that is a
+	 * camera rail that is off while the sensor is. Without it the bus is
+	 * dead and every write times out.
+	 */
+	struct regulator *vio;
 	struct gpio_desc *enable_gpio;	/* XSHUTDOWN, high = on */
 };
 
@@ -112,9 +118,15 @@ static int ad5823_power_on(struct device *dev)
 	struct ad5823_device *ad5823 = sd_to_ad5823(sd);
 	int ret;
 
+	if (ad5823->vio) {
+		ret = regulator_enable(ad5823->vio);
+		if (ret)
+			return ret;
+	}
+
 	ret = regulator_enable(ad5823->vana);
 	if (ret)
-		return ret;
+		goto err_vio;
 
 	/* supply settling, then the AD5823 powers up in about 100 us */
 	usleep_range(100, 200);
@@ -125,7 +137,14 @@ static int ad5823_power_on(struct device *dev)
 	if (ret) {
 		gpiod_set_value_cansleep(ad5823->enable_gpio, 0);
 		regulator_disable(ad5823->vana);
+		goto err_vio;
 	}
+
+	return 0;
+
+err_vio:
+	if (ad5823->vio)
+		regulator_disable(ad5823->vio);
 
 	return ret;
 }
@@ -136,8 +155,11 @@ static int ad5823_power_off(struct device *dev)
 	struct ad5823_device *ad5823 = sd_to_ad5823(sd);
 
 	gpiod_set_value_cansleep(ad5823->enable_gpio, 0);
+	regulator_disable(ad5823->vana);
+	if (ad5823->vio)
+		regulator_disable(ad5823->vio);
 
-	return regulator_disable(ad5823->vana);
+	return 0;
 }
 
 static int ad5823_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
@@ -182,6 +204,14 @@ static int ad5823_probe(struct i2c_client *client)
 	if (IS_ERR(ad5823->vana))
 		return dev_err_probe(dev, PTR_ERR(ad5823->vana),
 				     "failed to get VANA supply\n");
+
+	ad5823->vio = devm_regulator_get_optional(dev, "VIO");
+	if (IS_ERR(ad5823->vio)) {
+		if (PTR_ERR(ad5823->vio) != -ENODEV)
+			return dev_err_probe(dev, PTR_ERR(ad5823->vio),
+					     "failed to get VIO supply\n");
+		ad5823->vio = NULL;
+	}
 
 	ad5823->enable_gpio = devm_gpiod_get_optional(dev, "enable",
 						      GPIOD_OUT_LOW);
