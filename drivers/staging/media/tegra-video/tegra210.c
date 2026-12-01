@@ -487,8 +487,11 @@ static int tegra_channel_capture_frame(struct tegra_vi_channel *chan,
 	}
 
 	if (capture_timedout) {
-		dev_err_ratelimited(&chan->video.dev,
-				    "frame start syncpt timeout: %d\n", err);
+		/* stopping the thread interrupts the wait: that is not a timeout */
+		if (!kthread_should_stop())
+			dev_err_ratelimited(&chan->video.dev,
+					    "frame start syncpt timeout: %d\n",
+					    err);
 		release_buffer(chan, buf, VB2_BUF_STATE_ERROR);
 		return err;
 	}
@@ -520,7 +523,9 @@ static void tegra_channel_capture_done(struct tegra_vi_channel *chan,
 					 buf->mw_ack_sp_thresh[i],
 					 TEGRA_VI_SYNCPT_WAIT_TIMEOUT, &value);
 		if (ret) {
-			capture_timedout = true;
+			/* stopping the thread interrupts the wait: not a timeout */
+			if (!kthread_should_stop())
+				capture_timedout = true;
 			state = VB2_BUF_STATE_ERROR;
 			/* increment syncpoint counter for timedout event */
 			spin_lock(&chan->sp_incr_lock[i]);
