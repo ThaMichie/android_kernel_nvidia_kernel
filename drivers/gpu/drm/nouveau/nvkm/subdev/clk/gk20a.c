@@ -590,6 +590,13 @@ gk20a_clk_init(struct nvkm_clk *base)
 		return ret;
 	}
 
+	/*
+	 * That went around the clk core, which on resume still remembers the
+	 * state from before the suspend: have it program the next state it is
+	 * asked for, voltage included.
+	 */
+	base->pstate = -1;
+
 	ret = gk20a_devfreq_init(base, &clk->devfreq);
 	if (ret)
 		return ret;
