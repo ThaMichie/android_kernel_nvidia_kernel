@@ -73,7 +73,13 @@ nouveau_sgdma_create_ttm(struct ttm_buffer_object *bo, uint32_t page_flags)
 	enum ttm_caching caching;
 
 	if (nvbo->force_coherent)
-		caching = ttm_uncached;
+		/*
+		 * On arm64 ttm_uncached is Device memory: memset/memcpy (DC ZVA,
+		 * unaligned stores) fault on a CPU mapping of it. Write-combined
+		 * (Normal non-cacheable) is just as coherent with a GPU that does
+		 * not snoop, and is what dumb buffers are mapped as elsewhere.
+		 */
+		caching = IS_ENABLED(CONFIG_ARM64) ? ttm_write_combined : ttm_uncached;
 	else if (drm->agp.bridge)
 		caching = ttm_write_combined;
 	else

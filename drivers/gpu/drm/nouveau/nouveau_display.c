@@ -815,7 +815,14 @@ nouveau_display_dumb_create(struct drm_file *file_priv, struct drm_device *dev,
 	if (nouveau_drm(dev)->client.device.info.ram_size != 0)
 		domain = NOUVEAU_GEM_DOMAIN_VRAM;
 	else
-		domain = NOUVEAU_GEM_DOMAIN_GART;
+		/*
+		 * Without VRAM (Tegra) a cached system-memory buffer gets its CPU
+		 * cache cleaned page by page on every pushbuf that uses it, as the
+		 * GPU does not snoop. Dumb buffers are scanout and CPU-write buffers
+		 * that other drivers map write-combined: ask for a coherent mapping,
+		 * which skips that maintenance.
+		 */
+		domain = NOUVEAU_GEM_DOMAIN_GART | NOUVEAU_GEM_DOMAIN_COHERENT;
 
 	ret = nouveau_gem_new(cli, args->size, 0, domain, 0, 0, &bo);
 	if (ret)
