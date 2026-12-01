@@ -45,11 +45,37 @@ static void nouveau_platform_remove(struct platform_device *pdev)
 #ifdef CONFIG_PM_SLEEP
 static int nouveau_platform_suspend(struct device *dev)
 {
-	return gk20a_devfreq_suspend(dev);
+	struct nouveau_drm *drm = dev_get_drvdata(dev);
+	int ret;
+
+	ret = gk20a_devfreq_suspend(dev);
+	if (ret)
+		return ret;
+
+	/* the GPU may lose its power while asleep: shut it down properly */
+	ret = nouveau_do_suspend(drm, false);
+	if (ret) {
+		gk20a_devfreq_resume(dev);
+		return ret;
+	}
+
+	nvkm_device_tegra_suspend(drm->nvkm);
+	return 0;
 }
 
 static int nouveau_platform_resume(struct device *dev)
 {
+	struct nouveau_drm *drm = dev_get_drvdata(dev);
+	int ret;
+
+	ret = nvkm_device_tegra_resume(drm->nvkm);
+	if (ret)
+		return ret;
+
+	ret = nouveau_do_resume(drm, false);
+	if (ret)
+		return ret;
+
 	return gk20a_devfreq_resume(dev);
 }
 
