@@ -31,7 +31,13 @@ struct nvkm_device_tegra {
 
 	int gpu_speedo;
 	int gpu_speedo_id;
+
+	/* rail, clocks and clamp are up; they go down across a system sleep */
+	bool powered;
 };
+
+void nvkm_device_tegra_suspend(struct nvkm_device *);
+int nvkm_device_tegra_resume(struct nvkm_device *);
 
 struct nvkm_device_tegra_func {
 	/*

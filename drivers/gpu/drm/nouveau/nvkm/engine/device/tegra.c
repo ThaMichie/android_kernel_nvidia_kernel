@@ -228,9 +228,46 @@ static void *
 nvkm_device_tegra_dtor(struct nvkm_device *device)
 {
 	struct nvkm_device_tegra *tdev = nvkm_device_tegra(device);
-	nvkm_device_tegra_power_down(tdev);
+	if (tdev->powered)
+		nvkm_device_tegra_power_down(tdev);
 	nvkm_device_tegra_remove_iommu(tdev);
 	return tdev;
+}
+
+/*
+ * A system sleep may take the GPU's power away (SC7 on Tegra210 does). The
+ * platform driver powers it down once the device is suspended, and brings rail,
+ * clocks, clamp and reset back before it is resumed: nvkm touches the device's
+ * registers both after its fini hook and before its preinit hook.
+ */
+int
+nvkm_device_tegra_resume(struct nvkm_device *device)
+{
+	struct nvkm_device_tegra *tdev = nvkm_device_tegra(device);
+	int ret;
+
+	if (tdev->powered)
+		return 0;
+
+	ret = nvkm_device_tegra_power_up(tdev);
+	if (ret)
+		return ret;
+
+	tdev->powered = true;
+	return 0;
+}
+
+/* after the device has been suspended: nothing touches its registers any more */
+void
+nvkm_device_tegra_suspend(struct nvkm_device *device)
+{
+	struct nvkm_device_tegra *tdev = nvkm_device_tegra(device);
+
+	if (!tdev->powered)
+		return;
+
+	nvkm_device_tegra_power_down(tdev);
+	tdev->powered = false;
 }
 
 static const struct nvkm_device_func
@@ -320,6 +357,7 @@ nvkm_device_tegra_new(const struct nvkm_device_tegra_func *func,
 	if (ret)
 		goto remove;
 
+	tdev->powered = true;
 	tdev->gpu_speedo = tegra_sku_info.gpu_speedo_value;
 	tdev->gpu_speedo_id = tegra_sku_info.gpu_speedo_id;
 	ret = nvkm_device_ctor(&nvkm_device_tegra_func, NULL, &pdev->dev,
