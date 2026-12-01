@@ -1012,11 +1012,13 @@
   __v4l2_ctrl_handler_setup
   __v4l2_ctrl_modify_range
   v4l2_ctrl_new_custom
+  v4l2_ctrl_new_fwnode_properties
   v4l2_ctrl_new_int_menu
   v4l2_ctrl_new_std
   v4l2_ctrl_new_std_menu_items
   __v4l2_ctrl_s_ctrl
   __v4l2_find_nearest_size_conditional
+  v4l2_fwnode_device_parse
   v4l2_fwnode_endpoint_parse
   v4l2_i2c_subdev_init
   __v4l2_subdev_state_get_crop
@@ -1385,6 +1387,7 @@
   pinctrl_gpio_direction_output
   pinctrl_gpio_free
   pinctrl_gpio_request
+  register_syscore_ops
 
 # required by gpio-tegra186.ko
   gpiochip_add_pingroup_range
@@ -1472,8 +1475,6 @@
   __v4l2_ctrl_s_ctrl_int64
 
 # required by imx219.ko
-  v4l2_ctrl_new_fwnode_properties
-  v4l2_fwnode_device_parse
   v4l2_fwnode_endpoint_alloc_parse
   v4l2_fwnode_endpoint_free
   v4l2_link_freq_to_bitmap
