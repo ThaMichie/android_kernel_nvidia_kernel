@@ -840,11 +840,36 @@ static const struct v4l2_subdev_video_ops imx208_video_ops = {
 	.s_stream = imx208_set_stream,
 };
 
+/*
+ * Both modes read the whole pixel array, the smaller one binned 2x2: the native
+ * size, the crop bounds and the crop are all that array.
+ */
+static int imx208_get_selection(struct v4l2_subdev *sd,
+				struct v4l2_subdev_state *sd_state,
+				struct v4l2_subdev_selection *sel)
+{
+	switch (sel->target) {
+	case V4L2_SEL_TGT_CROP:
+	case V4L2_SEL_TGT_CROP_DEFAULT:
+	case V4L2_SEL_TGT_CROP_BOUNDS:
+	case V4L2_SEL_TGT_NATIVE_SIZE:
+		sel->r.top = 0;
+		sel->r.left = 0;
+		sel->r.width = supported_modes[0].width;
+		sel->r.height = supported_modes[0].height;
+
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
 static const struct v4l2_subdev_pad_ops imx208_pad_ops = {
 	.enum_mbus_code = imx208_enum_mbus_code,
 	.get_fmt = imx208_get_pad_format,
 	.set_fmt = imx208_set_pad_format,
 	.enum_frame_size = imx208_enum_frame_size,
+	.get_selection = imx208_get_selection,
 };
 
 static const struct v4l2_subdev_ops imx208_subdev_ops = {
@@ -931,9 +956,10 @@ static int imx208_init_controls(struct imx208 *imx208)
 	s64 vblank_min;
 	s64 pixel_rate_min;
 	s64 pixel_rate_max;
+	struct v4l2_fwnode_device_properties props;
 	int ret;
 
-	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 8);
+	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 10);
 	if (ret)
 		return ret;
 
@@ -1002,6 +1028,13 @@ static int imx208_init_controls(struct imx208 *imx208)
 				     V4L2_CID_TEST_PATTERN,
 				     ARRAY_SIZE(imx208_test_pattern_menu) - 1,
 				     0, 0, imx208_test_pattern_menu);
+
+	/* orientation and rotation, where the firmware gives them */
+	ret = v4l2_fwnode_device_parse(imx208->dev, &props);
+	if (ret)
+		goto error;
+
+	v4l2_ctrl_new_fwnode_properties(ctrl_hdlr, &imx208_ctrl_ops, &props);
 
 	if (ctrl_hdlr->error) {
 		ret = ctrl_hdlr->error;
