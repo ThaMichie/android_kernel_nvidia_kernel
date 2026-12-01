@@ -60,14 +60,89 @@ static const struct v4l2_frmsize_discrete tegra_csi_tpg_sizes[] = {
 };
 
 /*
+ * With a sensor, a CSI channel passes the stream through unchanged: its pads
+ * have the format of the sensor's source pad.
+ */
+static struct media_pad *csi_sensor_pad(struct tegra_csi_channel *csi_chan)
+{
+	struct media_pad *pad;
+
+	pad = media_pad_remote_pad_first(&csi_chan->pads[0]);
+	if (!pad || !is_media_entity_v4l2_subdev(pad->entity))
+		return NULL;
+
+	return pad;
+}
+
+static int csi_get_sensor_format(struct tegra_csi_channel *csi_chan,
+				 struct v4l2_mbus_framefmt *format)
+{
+	struct media_pad *pad = csi_sensor_pad(csi_chan);
+	struct v4l2_subdev_format fmt = {
+		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
+	};
+	int ret;
+
+	if (!pad)
+		return -ENOLINK;
+
+	fmt.pad = pad->index;
+	ret = v4l2_subdev_call_state_active(media_entity_to_v4l2_subdev(pad->entity),
+					    pad, get_fmt, &fmt);
+	if (ret)
+		return ret;
+
+	*format = fmt.format;
+
+	return 0;
+}
+
+/*
+ * A try format lives on the sink pad of the file handle's state and is the
+ * source pad's as well. Before one is set, it is the sensor's format.
+ */
+static int csi_get_try_format(struct tegra_csi_channel *csi_chan,
+			      struct v4l2_subdev_state *sd_state,
+			      struct v4l2_mbus_framefmt *format)
+{
+	struct v4l2_mbus_framefmt *try_fmt;
+
+	try_fmt = v4l2_subdev_state_get_format(sd_state, 0);
+	if (!try_fmt || !try_fmt->width)
+		return csi_get_sensor_format(csi_chan, format);
+
+	*format = *try_fmt;
+
+	return 0;
+}
+
+/*
  * V4L2 Subdevice Pad Operations
  */
 static int csi_enum_bus_code(struct v4l2_subdev *subdev,
 			     struct v4l2_subdev_state *sd_state,
 			     struct v4l2_subdev_mbus_code_enum *code)
 {
-	if (!IS_ENABLED(CONFIG_VIDEO_TEGRA_TPG))
-		return -ENOIOCTLCMD;
+	if (!IS_ENABLED(CONFIG_VIDEO_TEGRA_TPG)) {
+		struct media_pad *pad = csi_sensor_pad(to_csi_chan(subdev));
+		struct v4l2_subdev_mbus_code_enum sensor_code = {
+			.which = V4L2_SUBDEV_FORMAT_ACTIVE,
+			.index = code->index,
+		};
+		int ret;
+
+		if (!pad)
+			return -ENOLINK;
+
+		sensor_code.pad = pad->index;
+		ret = v4l2_subdev_call_state_active(media_entity_to_v4l2_subdev(pad->entity),
+						    pad, enum_mbus_code,
+						    &sensor_code);
+		if (!ret)
+			code->code = sensor_code.code;
+
+		return ret;
+	}
 
 	if (code->index >= ARRAY_SIZE(tegra_csi_tpg_fmts))
 		return -EINVAL;
@@ -83,8 +158,13 @@ static int csi_get_format(struct v4l2_subdev *subdev,
 {
 	struct tegra_csi_channel *csi_chan = to_csi_chan(subdev);
 
-	if (!IS_ENABLED(CONFIG_VIDEO_TEGRA_TPG))
-		return -ENOIOCTLCMD;
+	if (!IS_ENABLED(CONFIG_VIDEO_TEGRA_TPG)) {
+		if (fmt->which == V4L2_SUBDEV_FORMAT_TRY)
+			return csi_get_try_format(csi_chan, sd_state,
+						  &fmt->format);
+
+		return csi_get_sensor_format(csi_chan, &fmt->format);
+	}
 
 	fmt->format = csi_chan->format;
 
@@ -188,8 +268,24 @@ static int csi_set_format(struct v4l2_subdev *subdev,
 	const struct v4l2_frmsize_discrete *sizes;
 	unsigned int i;
 
-	if (!IS_ENABLED(CONFIG_VIDEO_TEGRA_TPG))
-		return -ENOIOCTLCMD;
+	/* nothing to choose with a sensor: the answer is the sensor's format */
+	if (!IS_ENABLED(CONFIG_VIDEO_TEGRA_TPG)) {
+		struct v4l2_mbus_framefmt *try_fmt;
+
+		if (fmt->which != V4L2_SUBDEV_FORMAT_TRY)
+			return csi_get_sensor_format(csi_chan, format);
+
+		/* a try format: as given on the sink pad, mirrored to the source */
+		try_fmt = v4l2_subdev_state_get_format(sd_state, 0);
+		if (fmt->pad == 0 && try_fmt) {
+			if (format->field == V4L2_FIELD_ANY)
+				format->field = V4L2_FIELD_NONE;
+			*try_fmt = *format;
+			return 0;
+		}
+
+		return csi_get_try_format(csi_chan, sd_state, format);
+	}
 
 	sizes = v4l2_find_nearest_size(tegra_csi_tpg_sizes,
 				       ARRAY_SIZE(tegra_csi_tpg_sizes),
@@ -644,6 +740,7 @@ static int tegra_csi_channel_init(struct tegra_csi_channel *chan)
 	v4l2_set_subdevdata(subdev, chan);
 	subdev->fwnode = of_fwnode_handle(chan->of_node);
 	subdev->entity.function = MEDIA_ENT_F_VID_IF_BRIDGE;
+	subdev->flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
 
 	/* initialize media entity pads */
 	ret = media_entity_pads_init(&subdev->entity, chan->numpads,
