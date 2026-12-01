@@ -51,6 +51,10 @@ properties:
 
         properties:
           data-lanes:
+            description:
+              One or two data lanes. On one lane the sensor runs at half
+              the frame rate.
+            minItems: 1
             items:
               - const: 1
               - const: 2
