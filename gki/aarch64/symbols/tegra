@@ -1737,6 +1737,7 @@
   component_add
   component_del
   debugfs_lookup
+  devfreq_cooling_unregister
   devfreq_resume_device
   devfreq_suspend_device
   devm_devfreq_remove_device
@@ -1855,6 +1856,7 @@
   memset_io
   __mt_destroy
   __ndelay
+  of_devfreq_cooling_register
   orderly_poweroff
   pci_disable_rom
   pci_enable_rom
