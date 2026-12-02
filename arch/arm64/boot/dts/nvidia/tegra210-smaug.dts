@@ -4,6 +4,7 @@
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/mfd/max77620.h>
 #include <dt-bindings/pinctrl/pinctrl-tegra.h>
+#include <dt-bindings/thermal/thermal.h>
 
 #include "tegra210.dtsi"
 
@@ -2043,9 +2044,21 @@
 		 * hardware halving it at once.
 		 */
 		cpu-thermal {
+			polling-delay-passive = <500>;
+
 			trips {
 				cpu_alert: cpu-alert {
 					temperature = <80000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+				cpu_alert_high: cpu-alert-high {
+					temperature = <90000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+				cpu_alert_max: cpu-alert-max {
+					temperature = <95000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
@@ -2054,7 +2067,76 @@
 			cooling-maps {
 				map-cpufreq {
 					trip = <&cpu_alert>;
-					cooling-device = <&{/cpus/cpu@0} 0xffffffff 0xffffffff>;
+					cooling-device = <&{/cpus/cpu@0} THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+				/* CPU and GPU share the die: both slow down at 90 C */
+				map-cpufreq-high {
+					trip = <&cpu_alert_high>;
+					cooling-device = <&{/cpus/cpu@0} 8 THERMAL_NO_LIMIT>;
+				};
+				map-gpu-high {
+					trip = <&cpu_alert_high>;
+					cooling-device = <&{/gpu@57000000} 4 THERMAL_NO_LIMIT>;
+				};
+				map-cpufreq-max {
+					trip = <&cpu_alert_max>;
+					cooling-device = <&{/cpus/cpu@0} 12 THERMAL_NO_LIMIT>;
+				};
+				map-gpu-max {
+					trip = <&cpu_alert_max>;
+					cooling-device = <&{/gpu@57000000} 8 THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		/*
+		 * The GPU zone only has the hardware "heavy" throttle (100 C) before
+		 * the critical trip (103 C), a hardware power cut: glmark2 at the
+		 * top GPU clock heats the SoC from 37 to 100 C in about 150 s and
+		 * the tablet switches off. Lower the GPU clock step by step from
+		 * 85 C (GPU devfreq as cooling device), the CPU clock too from 90 C.
+		 */
+		gpu-thermal {
+			polling-delay-passive = <500>;
+
+			trips {
+				gpu_alert: gpu-alert {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+				gpu_alert_high: gpu-alert-high {
+					temperature = <90000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+				gpu_alert_max: gpu-alert-max {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map-gpu {
+					trip = <&gpu_alert>;
+					cooling-device = <&{/gpu@57000000} THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+				map-gpu-high {
+					trip = <&gpu_alert_high>;
+					cooling-device = <&{/gpu@57000000} 4 THERMAL_NO_LIMIT>;
+				};
+				map-cpufreq-high {
+					trip = <&gpu_alert_high>;
+					cooling-device = <&{/cpus/cpu@0} 8 THERMAL_NO_LIMIT>;
+				};
+				map-gpu-max {
+					trip = <&gpu_alert_max>;
+					cooling-device = <&{/gpu@57000000} 8 THERMAL_NO_LIMIT>;
+				};
+				map-cpufreq-max {
+					trip = <&gpu_alert_max>;
+					cooling-device = <&{/cpus/cpu@0} 12 THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -2064,5 +2146,10 @@
 
 /* the CPU cluster as a cooling device (cpufreq-dt registers it) */
 &{/cpus/cpu@0} {
+	#cooling-cells = <2>;
+};
+
+/* the GPU as a cooling device (its devfreq registers it, nouveau gk20a) */
+&{/gpu@57000000} {
 	#cooling-cells = <2>;
 };
