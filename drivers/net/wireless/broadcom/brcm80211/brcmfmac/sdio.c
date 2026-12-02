@@ -4207,6 +4207,25 @@ static const struct brcmf_bus_ops brcmf_sdio_bus_ops = {
 #define BRCMF_SDIO_FW_NVRAM	1
 #define BRCMF_SDIO_FW_CLM	2
 
+/*
+ * Whether a firmware image lists @cap among the capabilities it reports through
+ * the "cap" iovar. The firmware keeps that list as space-separated tokens.
+ */
+static bool brcmf_sdio_fw_has_cap(const struct firmware *fw, const char *cap)
+{
+	const u8 *data = fw->data;
+	size_t len = strlen(cap), i;
+
+	for (i = 0; i + len < fw->size; i++) {
+		if (data[i] != cap[0] || memcmp(&data[i], cap, len))
+			continue;
+		if ((data[i + len] == ' ' || data[i + len] == '\0') &&
+		    (i == 0 || data[i - 1] == ' ' || data[i - 1] == '\0'))
+			return true;
+	}
+	return false;
+}
+
 static void brcmf_sdio_firmware_callback(struct device *dev, int err,
 					 struct brcmf_fw_request *fwreq)
 {
@@ -4226,6 +4245,18 @@ static void brcmf_sdio_firmware_callback(struct device *dev, int err,
 		goto fail;
 
 	code = fwreq->items[BRCMF_SDIO_FW_CODE].binary;
+
+	/*
+	 * The vendor support follows the firmware actually loaded: firmware
+	 * that implements the Cypress external SAE interface (it lists
+	 * "sae_ext") needs the CYW support even on a chip whose released
+	 * firmware is Broadcom's.
+	 */
+	if (bus_if->fwvid == BRCMF_FWVENDOR_WCC &&
+	    brcmf_sdio_fw_has_cap(code, "sae_ext")) {
+		brcmf_info("firmware implements sae_ext: using the CYW vendor support\n");
+		bus_if->fwvid = BRCMF_FWVENDOR_CYW;
+	}
 	nvram = fwreq->items[BRCMF_SDIO_FW_NVRAM].nv_data.data;
 	nvram_len = fwreq->items[BRCMF_SDIO_FW_NVRAM].nv_data.len;
 	sdiod->clm_fw = fwreq->items[BRCMF_SDIO_FW_CLM].binary;

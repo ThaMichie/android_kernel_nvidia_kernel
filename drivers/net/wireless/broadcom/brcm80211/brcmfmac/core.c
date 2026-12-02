@@ -1260,6 +1260,18 @@ static int brcmf_bus_started(struct brcmf_pub *drvr, struct cfg80211_ops *ops)
 
 	brcmf_feat_attach(drvr);
 
+	/*
+	 * sae_ext means SAE is done by the host through external_auth, which
+	 * only the vendor support of firmware with that interface provides.
+	 * Without it, advertising SAE would offer something that cannot work.
+	 */
+	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT) &&
+	    !drvr->ops->external_auth) {
+		brcmf_info("firmware reports sae_ext, but the %s vendor support has no external auth: SAE disabled\n",
+			   brcmf_fwvid_vendor_name(drvr));
+		drvr->feat_flags &= ~BIT(BRCMF_FEAT_SAE_EXT);
+	}
+
 	ret = brcmf_proto_init_done(drvr);
 	if (ret < 0)
 		goto fail;
