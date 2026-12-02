@@ -1044,8 +1044,24 @@ static void tegra_clk_pll_restore_context(struct clk_hw *hw)
 	unsigned long parent_rate = clk_hw_get_rate(parent);
 	unsigned long rate = clk_hw_get_rate(hw);
 
-	if (clk_pll_is_enabled(hw))
-		return;
+	if (clk_pll_is_enabled(hw)) {
+		/*
+		 * On the way out of Tegra210 deep sleep (SC7) the boot ROM
+		 * starts PLLM with the dividers of its SDRAM parameters,
+		 * whatever the memory clock runs from. An unused PLLM that is
+		 * left alone keeps those dividers while the clock framework
+		 * still has the rate it set last: the next EMC rate change
+		 * that finds PLLM at "the right rate" enables it as it is and
+		 * switches the memory to a clock of another rate, which stops
+		 * the SoC. Nothing uses the PLL here, so stop it and program
+		 * it like any other PLL that comes back disabled.
+		 */
+		if (!(pll->params->flags & TEGRA_PLLM) ||
+		    __clk_get_enable_count(hw->clk))
+			return;
+
+		clk_pll_disable(hw);
+	}
 
 	if (pll->params->set_defaults)
 		pll->params->set_defaults(pll);
