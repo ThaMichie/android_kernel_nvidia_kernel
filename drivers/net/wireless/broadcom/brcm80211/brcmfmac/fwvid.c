@@ -57,21 +57,34 @@ static struct brcmf_fwvid_entry fwvid_list[BRCMF_FWVENDOR_NUM] = {
 };
 
 #if IS_MODULE(CONFIG_BRCMFMAC)
+/* How long to wait for a vendor module that is being loaded by userspace. */
+#define BRCMF_FWVID_REG_TIMEOUT_MS	10000
+
 static int brcmf_fwvid_request_module(enum brcmf_fwvendor fwvid)
 {
 	int ret;
 
 	if (!fwvid_list[fwvid].vmod) {
 		struct completion *reg_done = &fwvid_list[fwvid].reg_done;
+		unsigned long tmo = msecs_to_jiffies(BRCMF_FWVID_REG_TIMEOUT_MS);
 
 		mutex_unlock(&fwvid_list_lock);
 
 		ret = request_module("brcmfmac-%s", fwvid_list[fwvid].name);
+		/*
+		 * Without a usermode helper, for example on Android where init
+		 * loads the modules from a list, request_module() fails while
+		 * the vendor module may still be on its way: wait for its
+		 * registration for a bounded time in either case.
+		 */
 		if (ret)
-			goto fail;
+			brcmf_info("mod=%s: request_module failed %d, waiting for it\n",
+				   fwvid_list[fwvid].name, ret);
 
-		ret = wait_for_completion_interruptible(reg_done);
-		if (ret)
+		ret = wait_for_completion_interruptible_timeout(reg_done, tmo);
+		if (!ret)
+			ret = -ETIMEDOUT;
+		if (ret < 0)
 			goto fail;
 
 		mutex_lock(&fwvid_list_lock);
