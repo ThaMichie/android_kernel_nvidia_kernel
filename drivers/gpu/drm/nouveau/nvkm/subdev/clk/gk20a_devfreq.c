@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <linux/clk.h>
+#include <linux/devfreq_cooling.h>
 #include <linux/math64.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
@@ -55,6 +56,9 @@
 struct gk20a_devfreq {
 	/** @devfreq: devfreq device. */
 	struct devfreq *devfreq;
+
+	/** @cooling: thermal cooling device that caps the GPU clock. */
+	struct thermal_cooling_device *cooling;
 
 	/** @regs: Device registers. */
 	void __iomem *regs;
@@ -298,6 +302,20 @@ int gk20a_devfreq_init(struct nvkm_clk *base, struct gk20a_devfreq **gdevfreq)
 	if (IS_ERR(new_gdevfreq->devfreq))
 		return PTR_ERR(new_gdevfreq->devfreq);
 
+	/*
+	 * Let thermal zones cap the GPU clock (passive trips, step_wise), as other
+	 * devfreq GPU drivers do. Without a cooling device the GPU heats the SoC
+	 * to the critical trip under sustained load. Optional: the DT node needs
+	 * #cooling-cells, and a failure only loses throttling.
+	 */
+	new_gdevfreq->cooling = of_devfreq_cooling_register(device->dev->of_node,
+							    new_gdevfreq->devfreq);
+	if (IS_ERR(new_gdevfreq->cooling)) {
+		NV_WARN(drm, "devfreq cooling not registered: %ld\n",
+			PTR_ERR(new_gdevfreq->cooling));
+		new_gdevfreq->cooling = NULL;
+	}
+
 	*gdevfreq = new_gdevfreq;
 
 	return 0;
@@ -342,6 +360,7 @@ void gk20a_devfreq_fini(struct nvkm_clk *base, struct gk20a_devfreq **gdevfreq)
 	 * as a devm resource it would outlive them until the device is unbound,
 	 * and its monitor work would read freed memory.
 	 */
+	devfreq_cooling_unregister((*gdevfreq)->cooling);
 	devm_devfreq_remove_device(dev, (*gdevfreq)->devfreq);
 	dev_pm_opp_remove_all_dynamic(dev);
 	*gdevfreq = NULL;
