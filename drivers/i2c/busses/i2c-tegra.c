@@ -1938,6 +1938,19 @@ static int __maybe_unused tegra_i2c_runtime_suspend(struct device *dev)
 
 static int __maybe_unused tegra_i2c_suspend(struct device *dev)
 {
+	struct tegra_i2c_dev *i2c_dev = dev_get_drvdata(dev);
+
+	/*
+	 * The VI controller sits behind host1x in the VE power domain and
+	 * isn't used for atomic transfers: it is suspended in this phase,
+	 * like any other runtime-PM device, and left alone in the noirq
+	 * phase, where host1x is not accessible.
+	 */
+	if (IS_VI(i2c_dev)) {
+		i2c_mark_adapter_suspended(&i2c_dev->adapter);
+		return pm_runtime_force_suspend(dev);
+	}
+
 	/*
 	 * Bring the controller up and hold a usage count so it stays
 	 * available until the noirq phase.
@@ -1948,6 +1961,9 @@ static int __maybe_unused tegra_i2c_suspend(struct device *dev)
 static int __maybe_unused tegra_i2c_suspend_noirq(struct device *dev)
 {
 	struct tegra_i2c_dev *i2c_dev = dev_get_drvdata(dev);
+
+	if (IS_VI(i2c_dev))
+		return 0;
 
 	i2c_mark_adapter_suspended(&i2c_dev->adapter);
 
@@ -1962,6 +1978,10 @@ static int __maybe_unused tegra_i2c_resume_noirq(struct device *dev)
 {
 	struct tegra_i2c_dev *i2c_dev = dev_get_drvdata(dev);
 	int err;
+
+	/* See tegra_i2c_suspend(): host1x has not resumed yet. */
+	if (IS_VI(i2c_dev))
+		return 0;
 
 	/*
 	 * Runtime PM is still disabled at this point, so invoke the
@@ -1985,6 +2005,23 @@ static int __maybe_unused tegra_i2c_resume_noirq(struct device *dev)
 
 static int __maybe_unused tegra_i2c_resume(struct device *dev)
 {
+	struct tegra_i2c_dev *i2c_dev = dev_get_drvdata(dev);
+	int err;
+
+	/*
+	 * A VI controller that was active is resumed (and so initialized)
+	 * here, after host1x; one that was runtime suspended stays so until
+	 * its next runtime resume, which initializes it.
+	 */
+	if (IS_VI(i2c_dev)) {
+		err = pm_runtime_force_resume(dev);
+		if (err)
+			return err;
+
+		i2c_mark_adapter_resumed(&i2c_dev->adapter);
+		return 0;
+	}
+
 	pm_runtime_put(dev);
 
 	return 0;
