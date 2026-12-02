@@ -2035,4 +2035,34 @@
 		regulator-max-microvolt = <1200000>;
 		vin-supply = <&pp1200_avdd>;
 	};
+
+	thermal-zones {
+		/*
+		 * A passive trip below the hardware "heavy" throttle (98.5 C):
+		 * cpufreq lowers the CPU clock step by step instead of the
+		 * hardware halving it at once.
+		 */
+		cpu-thermal {
+			trips {
+				cpu_alert: cpu-alert {
+					temperature = <80000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map-cpufreq {
+					trip = <&cpu_alert>;
+					cooling-device = <&{/cpus/cpu@0} 0xffffffff 0xffffffff>;
+				};
+			};
+		};
+
+	};
+};
+
+/* the CPU cluster as a cooling device (cpufreq-dt registers it) */
+&{/cpus/cpu@0} {
+	#cooling-cells = <2>;
 };
