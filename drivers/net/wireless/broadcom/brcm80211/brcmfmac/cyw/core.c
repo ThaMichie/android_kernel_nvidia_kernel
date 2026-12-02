@@ -318,8 +318,9 @@ brcmf_notify_auth_frame_rx(struct brcmf_if *ifp,
 	memcpy(mgmt_frame->sa, e->addr, ETH_ALEN);
 	brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_BSSID, mgmt_frame->bssid,
 			       ETH_ALEN);
+	/* the frame body spans the union: copy it as bytes into the allocation */
 	frame += offsetof(struct ieee80211_mgmt, u);
-	memcpy(&mgmt_frame->u, frame,
+	memcpy((u8 *)mgmt_frame + offsetof(struct ieee80211_mgmt, u), frame,
 	       mgmt_frame_len - offsetof(struct ieee80211_mgmt, u));
 
 	freq = ieee80211_channel_to_frequency(ch.control_ch_num,
