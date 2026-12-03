@@ -43,6 +43,9 @@ DEFINE_PER_CPU(struct kvm_nvhe_init_params, kvm_init_params);
  */
 DEFINE_PER_CPU(struct kvm_hyp_req, host_hyp_reqs);
 
+/* Number of implemented GICv3 LRs. Used by flush_hyp_vcpu(). */
+unsigned int hyp_gicv3_nr_lr;
+
 void __kvm_hyp_host_forward_smc(struct kvm_cpu_context *host_ctxt);
 
 static bool (*default_trap_handler)(struct user_pt_regs *regs);
@@ -817,6 +820,13 @@ static void flush_hyp_vcpu(struct pkvm_hyp_vcpu *hyp_vcpu)
 
 		hyp_vcpu->vcpu.arch.mdcr_el2 = host_vcpu->arch.mdcr_el2;
 		hyp_vcpu->vcpu.arch.vsesr_el2 = host_vcpu->arch.vsesr_el2;
+
+		/* Bound used_lrs by the number of implemented list registers. */
+		hyp_vcpu->vcpu.arch.vgic_cpu.vgic_v3.used_lrs =
+			min_t(unsigned int,
+			      hyp_vcpu->vcpu.arch.vgic_cpu.vgic_v3.used_lrs,
+			      hyp_gicv3_nr_lr);
+
 		flush_debug_state(hyp_vcpu);
 	}
 
@@ -1271,22 +1281,36 @@ out:
 
 static void handle___kvm_adjust_pc(struct kvm_cpu_context *host_ctxt)
 {
+	DECLARE_REG(struct kvm_vcpu *, vcpu, host_ctxt, 1);
 	struct pkvm_hyp_vcpu *hyp_vcpu;
 	struct kvm_vcpu *host_vcpu;
 
-	host_vcpu = get_host_hyp_vcpus(host_ctxt, 1, &hyp_vcpu);
-	if (!host_vcpu)
+	host_vcpu = __get_host_hyp_vcpus(vcpu, &hyp_vcpu);
+	if (host_vcpu) {
+		if (hyp_vcpu) {
+			/* This only applies to non-protected VMs */
+			if (pkvm_hyp_vcpu_is_protected(hyp_vcpu))
+				return;
+
+			__kvm_adjust_pc(&hyp_vcpu->vcpu);
+		} else {
+			__kvm_adjust_pc(host_vcpu);
+		}
+		return;
+	}
+
+	/*
+	 * With no hyp vCPU loaded for it, the host vCPU may be unpinned,
+	 * and so unmapped at EL2: its first run pins it. A pin fails only
+	 * for memory the host isn't sharing, a bad pointer, so the request
+	 * is dropped.
+	 */
+	host_vcpu = kern_hyp_va(vcpu);
+	if (hyp_pin_shared_mem(host_vcpu, host_vcpu + 1))
 		return;
 
-	if (hyp_vcpu) {
-		/* This only applies to non-protected VMs */
-		if (pkvm_hyp_vcpu_is_protected(hyp_vcpu))
-			return;
-
-		__kvm_adjust_pc(&hyp_vcpu->vcpu);
-	} else {
-		__kvm_adjust_pc(host_vcpu);
-	}
+	__kvm_adjust_pc(host_vcpu);
+	hyp_unpin_shared_mem(host_vcpu, host_vcpu + 1);
 }
 
 static void handle___kvm_flush_vm_context(struct kvm_cpu_context *host_ctxt)
