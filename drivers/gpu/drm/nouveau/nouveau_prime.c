@@ -104,10 +104,82 @@ void nouveau_gem_prime_unpin(struct drm_gem_object *obj)
 	nouveau_bo_unpin_locked(nvbo);
 }
 
+/*
+ * Where the device does not see the CPU caches (Tegra), what an importer's
+ * device or the GPU wrote into a buffer is only visible through a CPU mapping
+ * of its dma-buf once the cache has been invalidated, and CPU writes reach the
+ * devices once it has been cleaned. Users bracket their access with
+ * DMA_BUF_IOCTL_SYNC; without these hooks that did nothing. Coherent buffers
+ * and coherent platforms return early in the sync helpers.
+ */
+static int nouveau_gem_prime_begin_cpu_access(struct dma_buf *dma_buf,
+					      enum dma_data_direction dir)
+{
+	struct drm_gem_object *obj = dma_buf->priv;
+
+	if (dir != DMA_TO_DEVICE)
+		nouveau_bo_sync_for_cpu(nouveau_gem_object(obj));
+	return 0;
+}
+
+static int nouveau_gem_prime_end_cpu_access(struct dma_buf *dma_buf,
+					    enum dma_data_direction dir)
+{
+	struct drm_gem_object *obj = dma_buf->priv;
+
+	if (dir != DMA_FROM_DEVICE)
+		nouveau_bo_sync_for_device(nouveau_gem_object(obj));
+	return 0;
+}
+
+/* the DRM core's dma-buf operations, plus the two above */
+static const struct dma_buf_ops nouveau_gem_prime_dmabuf_ops = {
+	.attach = drm_gem_map_attach,
+	.detach = drm_gem_map_detach,
+	.map_dma_buf = drm_gem_map_dma_buf,
+	.unmap_dma_buf = drm_gem_unmap_dma_buf,
+	.release = drm_gem_dmabuf_release,
+	.begin_cpu_access = nouveau_gem_prime_begin_cpu_access,
+	.end_cpu_access = nouveau_gem_prime_end_cpu_access,
+	.mmap = drm_gem_dmabuf_mmap,
+	.vmap = drm_gem_dmabuf_vmap,
+	.vunmap = drm_gem_dmabuf_vunmap,
+};
+
+/*
+ * With operations of our own the core no longer recognises a dma-buf this
+ * device exported: take the object behind it instead of wrapping its pages in
+ * a second one.
+ */
+struct drm_gem_object *nouveau_gem_prime_import(struct drm_device *dev,
+						struct dma_buf *dma_buf)
+{
+	if (dma_buf->ops == &nouveau_gem_prime_dmabuf_ops) {
+		struct drm_gem_object *obj = dma_buf->priv;
+
+		if (obj->dev == dev) {
+			drm_gem_object_get(obj);
+			return obj;
+		}
+	}
+
+	return drm_gem_prime_import(dev, dma_buf);
+}
+
 struct dma_buf *nouveau_gem_prime_export(struct drm_gem_object *gobj,
 					 int flags)
 {
 	struct nouveau_bo *nvbo = nouveau_gem_object(gobj);
+	struct drm_device *dev = gobj->dev;
+	struct dma_buf_export_info exp_info = {
+		.exp_name = KBUILD_MODNAME,
+		.owner = dev->driver->fops->owner,
+		.ops = &nouveau_gem_prime_dmabuf_ops,
+		.size = gobj->size,
+		.flags = flags,
+		.priv = gobj,
+		.resv = gobj->resv,
+	};
 	struct ttm_operation_ctx ctx = {
 		.interruptible = true,
 		.no_wait_gpu = true,
@@ -124,5 +196,5 @@ struct dma_buf *nouveau_gem_prime_export(struct drm_gem_object *gobj,
 	if (ret)
 		return ERR_PTR(ret);
 
-	return drm_gem_prime_export(gobj, flags);
+	return drm_gem_dmabuf_export(dev, &exp_info);
 }
