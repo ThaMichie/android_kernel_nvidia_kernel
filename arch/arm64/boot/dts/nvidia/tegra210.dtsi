@@ -1476,6 +1476,7 @@
 			 <&tegra_car 155>;
 		reset-names = "dvco", "dfll";
 		#clock-cells = <0>;
+		#cooling-cells = <2>;
 		clock-output-names = "dfllCPU_out";
 		status = "disabled";
 	};
@@ -2160,12 +2161,35 @@
 					hysteresis = <1000>;
 					type = "hot";
 				};
+
+				/* CPU rail voltage caps for a warm chip (DFLL) */
+				cpu_vcap0_trip: vcap0-trip {
+					temperature = <66000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+
+				cpu_vcap1_trip: vcap1-trip {
+					temperature = <86000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
 			};
 
 			cooling-maps {
 				map0 {
 					trip = <&cpu_throttle_trip>;
 					cooling-device = <&throttle_heavy 1 1>;
+				};
+
+				map-vcap0 {
+					trip = <&cpu_vcap0_trip>;
+					cooling-device = <&dfll 1 1>;
+				};
+
+				map-vcap1 {
+					trip = <&cpu_vcap1_trip>;
+					cooling-device = <&dfll 2 2>;
 				};
 			};
 		};
