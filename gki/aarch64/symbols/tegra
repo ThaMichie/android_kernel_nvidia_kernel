@@ -317,6 +317,8 @@
   __drm_err
   drm_format_info
   drm_framebuffer_init
+  drm_gem_dmabuf_export
+  drm_gem_dmabuf_release
   drm_gem_fb_create_handle
   drm_gem_fb_destroy
   drm_gem_handle_create
@@ -1798,8 +1800,15 @@
   drm_dev_unplug
   drm_encoder_cleanup
   drm_encoder_init
+  drm_gem_dmabuf_mmap
+  drm_gem_dmabuf_vmap
+  drm_gem_dmabuf_vunmap
   drm_gem_handle_delete
-  drm_gem_prime_export
+  drm_gem_map_attach
+  drm_gem_map_detach
+  drm_gem_map_dma_buf
+  drm_gem_prime_import
+  drm_gem_unmap_dma_buf
   drm_get_connector_status_name
   drm_get_edid
   drm_helper_connector_dpms
@@ -2569,8 +2578,6 @@
   drm_debugfs_remove_files
   drm_dev_unregister
   drm_gem_create_mmap_offset
-  drm_gem_dmabuf_export
-  drm_gem_dmabuf_release
   drm_gem_fb_get_obj
   drm_gem_get_pages
   drm_gem_mmap_obj
