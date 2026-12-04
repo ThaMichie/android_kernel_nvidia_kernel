@@ -26,7 +26,16 @@ struct dfll_fcpu_data {
 	unsigned int cpu_max_freq_table_size;
 	const struct cvb_table *cpu_cvb_tables;
 	unsigned int cpu_cvb_tables_size;
+	const unsigned int *thermal_caps_mv;
+	unsigned int num_thermal_caps;
 };
+
+/*
+ * Tegra210 CPU voltage caps for a warm chip, strictest last: NVIDIA's own
+ * kernels (the Pixel C's and L4T) cap the CPU rail at these voltages from
+ * 66 C and from 86 C. The temperatures are trips in the SoC device tree.
+ */
+static const unsigned int tegra210_cpu_thermal_caps_mv[] = { 1170, 1132 };
 
 /* Maximum CPU frequency, indexed by CPU speedo id */
 static const unsigned long tegra114_cpu_max_freq_table[] = {
@@ -606,6 +615,8 @@ static const struct dfll_fcpu_data tegra210_dfll_fcpu_data = {
 	.cpu_max_freq_table_size = ARRAY_SIZE(tegra210_cpu_max_freq_table),
 	.cpu_cvb_tables = tegra210_cpu_cvb_tables,
 	.cpu_cvb_tables_size = ARRAY_SIZE(tegra210_cpu_cvb_tables),
+	.thermal_caps_mv = tegra210_cpu_thermal_caps_mv,
+	.num_thermal_caps = ARRAY_SIZE(tegra210_cpu_thermal_caps_mv),
 };
 
 static const struct of_device_id tegra124_dfll_fcpu_of_match[] = {
@@ -694,6 +705,8 @@ static int tegra124_dfll_fcpu_probe(struct platform_device *pdev)
 	}
 
 	soc->max_freq = fcpu_data->cpu_max_freq_table[speedo_id];
+	soc->thermal_caps_mv = fcpu_data->thermal_caps_mv;
+	soc->num_thermal_caps = fcpu_data->num_thermal_caps;
 
 	soc->cvb = tegra_cvb_add_opp_table(soc->dev, fcpu_data->cpu_cvb_tables,
 					   fcpu_data->cpu_cvb_tables_size,

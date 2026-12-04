@@ -45,6 +45,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
 #include <linux/seq_file.h>
+#include <linux/thermal.h>
 
 #include "clk-dfll.h"
 #include "cvb.h"
@@ -304,6 +305,10 @@ struct tegra_dfll {
 	unsigned long			lut_uv[MAX_DFLL_VOLTAGES];
 	int				lut_size;
 	u8				lut_bottom, lut_min, lut_max, lut_safe;
+
+	/* Thermal voltage cap: cooling device state, 0 = no cap */
+	struct thermal_cooling_device	*cap_cdev;
+	unsigned long			cap_state;
 
 	/* PWM interface */
 	enum tegra_dfll_pmu_if		pmu_if;
@@ -738,12 +743,37 @@ static void dfll_init_i2c_if(struct tegra_dfll *td)
  * disable the I2C command output to the PMIC, set safe voltage and
  * output limits, and disable and clear limit interrupts.
  */
+/**
+ * dfll_capped_lut_max - highest LUT index allowed by the thermal voltage cap
+ * @td: DFLL instance
+ *
+ * With no cap in force this is the top of the LUT. Otherwise it is the
+ * highest entry whose voltage does not exceed the cap, but never below the
+ * entry above the minimum, so that the safe and the maximum output stay
+ * distinct.
+ */
+static u8 dfll_capped_lut_max(struct tegra_dfll *td)
+{
+	unsigned long cap_uv;
+	int i;
+
+	if (!td->cap_state || td->cap_state > td->soc->num_thermal_caps)
+		return td->lut_size - 1;
+
+	cap_uv = td->soc->thermal_caps_mv[td->cap_state - 1] * 1000UL;
+	for (i = td->lut_size - 1; i > td->lut_bottom + 1; i--)
+		if (td->lut_uv[i] <= cap_uv)
+			break;
+
+	return i;
+}
+
 static void dfll_init_out_if(struct tegra_dfll *td)
 {
 	u32 val;
 
 	td->lut_min = td->lut_bottom;
-	td->lut_max = td->lut_size - 1;
+	td->lut_max = dfll_capped_lut_max(td);
 	td->lut_safe = td->lut_min + (td->lut_min < td->lut_max ? 1 : 0);
 
 	/* clear DFLL_OUTPUT_CFG before setting new value */
@@ -865,6 +895,10 @@ static int dfll_calculate_rate_request(struct tegra_dfll *td,
 	req->lut_index = find_lut_index_for_rate(td, req->dvco_target_rate);
 	if (req->lut_index < 0)
 		return req->lut_index;
+
+	/* the output cannot go above the thermal cap: do not force past it */
+	if (req->lut_index > td->lut_max)
+		req->lut_index = td->lut_max;
 
 	return 0;
 }
@@ -1936,6 +1970,86 @@ static int dfll_fetch_common_params(struct tegra_dfll *td)
  * by a SoC-specific shim driver that passes in per-SoC integration
  * and configuration data via @soc. Returns 0 on success or -err on failure.
  */
+/*
+ * Thermal voltage cap: a cooling device whose state k (1..num_thermal_caps)
+ * limits the DFLL's output to the k-th voltage of the SoC's cap table. A hot
+ * CPU then stays at or below that voltage, and the DFLL's closed loop settles
+ * at the highest frequency that voltage reaches.
+ */
+static int dfll_cap_get_max_state(struct thermal_cooling_device *cdev,
+				  unsigned long *state)
+{
+	struct tegra_dfll *td = cdev->devdata;
+
+	*state = td->soc->num_thermal_caps;
+	return 0;
+}
+
+static int dfll_cap_get_cur_state(struct thermal_cooling_device *cdev,
+				  unsigned long *state)
+{
+	struct tegra_dfll *td = cdev->devdata;
+
+	*state = td->cap_state;
+	return 0;
+}
+
+static int dfll_cap_set_cur_state(struct thermal_cooling_device *cdev,
+				  unsigned long state)
+{
+	struct tegra_dfll *td = cdev->devdata;
+	u32 val;
+
+	if (state > td->soc->num_thermal_caps)
+		return -EINVAL;
+
+	td->cap_state = state;
+	td->lut_max = dfll_capped_lut_max(td);
+
+	/* powered down: dfll_init_out_if() applies the cap on resume */
+	if (pm_runtime_get_if_active(td->dev) <= 0)
+		return 0;
+
+	val = dfll_readl(td, DFLL_OUTPUT_CFG);
+	val &= ~DFLL_OUTPUT_CFG_MAX_MASK;
+	val |= td->lut_max << DFLL_OUTPUT_CFG_MAX_SHIFT;
+	dfll_writel(td, val, DFLL_OUTPUT_CFG);
+	dfll_wmb(td);
+
+	pm_runtime_put(td->dev);
+
+	dev_dbg(td->dev, "thermal cap state %lu: output limited to %lu uV\n",
+		state, td->lut_uv[td->lut_max]);
+	return 0;
+}
+
+static const struct thermal_cooling_device_ops dfll_cap_cooling_ops = {
+	.get_max_state = dfll_cap_get_max_state,
+	.get_cur_state = dfll_cap_get_cur_state,
+	.set_cur_state = dfll_cap_set_cur_state,
+};
+
+static void dfll_register_thermal_cap(struct tegra_dfll *td)
+{
+	struct thermal_cooling_device *cdev;
+
+	if (!td->soc->num_thermal_caps ||
+	    !of_property_present(td->dev->of_node, "#cooling-cells"))
+		return;
+
+	cdev = devm_thermal_of_cooling_device_register(td->dev,
+						       td->dev->of_node,
+						       "tegra-dfll-cap", td,
+						       &dfll_cap_cooling_ops);
+	if (IS_ERR(cdev)) {
+		dev_warn(td->dev, "thermal voltage cap not registered: %pe\n",
+			 cdev);
+		return;
+	}
+
+	td->cap_cdev = cdev;
+}
+
 int tegra_dfll_register(struct platform_device *pdev,
 			struct tegra_dfll_soc_data *soc)
 {
@@ -2064,6 +2178,7 @@ int tegra_dfll_register(struct platform_device *pdev,
 	}
 
 	dfll_debug_init(td);
+	dfll_register_thermal_cap(td);
 
 	return 0;
 }

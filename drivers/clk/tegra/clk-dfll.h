@@ -32,6 +32,14 @@ struct tegra_dfll_soc_data {
 	const struct cvb_table *cvb;
 	struct rail_alignment alignment;
 
+	/*
+	 * Voltage caps for a warm CPU, in millivolts, strictest last. The DFLL
+	 * registers a cooling device with one state per entry (state 0: no
+	 * cap); the thermal zone's trips select the state.
+	 */
+	const unsigned int *thermal_caps_mv;
+	unsigned int num_thermal_caps;
+
 	void (*init_clock_trimmers)(void);
 	void (*set_clock_trimmers_high)(void);
 	void (*set_clock_trimmers_low)(void);
