@@ -111,7 +111,6 @@
   device_match_fwnode
   device_property_present
   device_property_read_bool
-  device_property_read_string
   device_property_read_u32_array
   device_register
   device_release_driver
@@ -120,6 +119,7 @@
   device_set_wakeup_capable
   device_set_wakeup_enable
   device_unregister
+  device_wakeup_disable
   device_wakeup_enable
   _dev_info
   dev_kfree_skb_any_reason
@@ -142,6 +142,7 @@
   devm_gpiochip_add_data_with_key
   devm_gpiod_get
   devm_gpiod_get_optional
+  devm_hwmon_device_register_with_info
   devm_i2c_new_dummy_device
   devm_iio_device_alloc
   __devm_iio_device_register
@@ -207,6 +208,7 @@
   _dev_printk
   devres_add
   __devres_alloc_node
+  devres_destroy
   devres_free
   devres_open_group
   devres_release_group
@@ -215,6 +217,7 @@
   _dev_warn
   disable_irq
   disable_irq_nosync
+  disable_work_sync
   dma_alloc_attrs
   dma_async_device_register
   dma_async_device_unregister
@@ -443,6 +446,8 @@
   hrtimer_cancel
   hrtimer_setup
   hrtimer_start_range_ns
+  hwmon_lock
+  hwmon_unlock
   i2c_adapter_type
   i2c_add_adapter
   i2c_add_numbered_adapter
@@ -460,7 +465,6 @@
   __i2c_transfer
   i2c_transfer
   i2c_transfer_buffer_flags
-  i2c_verify_client
   icc_set_bw
   ida_alloc_range
   ida_free
@@ -529,12 +533,10 @@
   kstrdup
   kstrtobool
   kstrtoint
-  kstrtoll
   kstrtouint
   kstrtoull
   kthread_create_on_node
   kthread_should_stop
-  kthread_stop
   ktime_get
   ktime_get_coarse_with_offset
   ktime_get_mono_fast_ns
@@ -612,6 +614,7 @@
   netif_tx_wake_queue
   net_ratelimit
   nla_put
+  nonseekable_open
   noop_llseek
   ns_to_timespec64
   __num_online_cpus
@@ -662,6 +665,7 @@
   param_ops_uint
   pci_alloc_irq_vectors
   pci_bus_type
+  pci_dev_put
   pci_disable_device
   pci_disable_link_state
   pci_disable_msi
@@ -733,7 +737,6 @@
   pm_runtime_forbid
   pm_runtime_force_resume
   pm_runtime_force_suspend
-  pm_runtime_get_if_active
   pm_runtime_get_if_in_use
   __pm_runtime_idle
   pm_runtime_irq_safe
@@ -757,6 +760,7 @@
   __printk_ratelimit
   pskb_expand_head
   __pskb_pull_tail
+  ___pskb_trim
   put_device
   put_iova_domain
   put_pid
@@ -910,14 +914,18 @@
   snd_soc_put_volsw
   snd_soc_ret
   snprintf
+  softnet_data
   sort
   spi_controller_resume
   spi_controller_suspend
   spi_delay_exec
   spi_finalize_current_message
+  spi_register_controller
+  spi_unregister_controller
   sprintf
   sscanf
   __stack_chk_fail
+  __stack_chk_guard
   strcasecmp
   strchr
   strcmp
@@ -1036,7 +1044,7 @@
   vmap
   vmemdup_user
   vm_get_page_prot
-  vsnprintf
+  vscnprintf
   vunmap
   vzalloc_noprof
   wait_for_completion
@@ -1117,6 +1125,7 @@
   irq_create_of_mapping
   kernel_sigaction
   kstrtou8_from_user
+  kthread_stop_put
   mmc_hw_reset
   mmc_set_data_timeout
   mmc_wait_for_req
@@ -1171,7 +1180,6 @@
   btbcm_set_bdaddr
   btbcm_setup_apple
   btbcm_setup_patchram
-  device_wakeup_disable
   gpiod_put
   hci_alloc_dev_priv
   hci_cmd_sync_cancel
@@ -1188,10 +1196,12 @@
   pm_system_wakeup
   usb_anchor_urb
   usb_bulk_msg
+  usb_control_msg_recv
   usb_disable_autosuspend
   usb_driver_claim_interface
   usb_driver_release_interface
   usb_enable_autosuspend
+  usb_find_common_endpoints
   usb_get_from_anchor
   usb_ifnum_to_if
   usb_kill_anchored_urbs
@@ -1273,6 +1283,9 @@
   dmam_free_coherent
   mmc_cqe_request_done
 
+# required by cros-ec-sensorhub.ko
+  sysfs_update_group
+
 # required by cros-ec-sensors-core.ko
   iio_device_claim_buffer_mode
   iio_device_get_clock
@@ -1284,7 +1297,6 @@
   do_wait_intr
   misc_deregister
   misc_register
-  nonseekable_open
   __wake_up_locked
 
 # required by cros_ec_debugfs.ko
@@ -1348,6 +1360,7 @@
   kvrealloc_node_align_noprof
 
 # required by drm_gpuvm.ko
+  drm_dev_get
   drm_gem_private_object_init
   __rb_erase_color
   __rb_insert_augmented
@@ -1381,8 +1394,6 @@
   gpiochip_reqres_irq
   gpiochip_unlock_as_irq
   irq_chip_set_affinity_parent
-  pinctrl_gpio_direction_input
-  pinctrl_gpio_direction_output
   pinctrl_gpio_free
   pinctrl_gpio_request
   register_syscore_ops
@@ -1423,13 +1434,6 @@
   pm_generic_thaw
   trace_print_hex_seq
 
-# required by hwmon.ko
-  device_create_file
-  device_find_child
-  device_remove_file
-  strpbrk
-  sysfs_notify
-
 # required by i2c-algo-bit.ko
   yield
 
@@ -1440,6 +1444,7 @@
   i2c_bus_type
   i2c_for_each_dev
   i2c_get_adapter
+  i2c_verify_client
   register_chrdev_region
 
 # required by i2c-hid.ko
@@ -1515,7 +1520,6 @@
   ip_send_check
   pci_assign_resource
   pci_dev_get
-  pci_dev_put
   pci_enable_msix_range
   pci_get_device
   pci_get_slot
@@ -1533,6 +1537,7 @@
   tso_build_data
   tso_build_hdr
   tso_start
+  vsnprintf
 
 # required by kfifo_buf.ko
   iio_buffer_init
@@ -1607,9 +1612,9 @@
   transport_destroy_device
   transport_remove_device
   transport_setup_device
-  vscnprintf
 
 # required by lm90.ko
+  hwmon_notify_event
   i2c_smbus_read_word_data
 
 # required by mac80211.ko
@@ -1651,7 +1656,6 @@
   netdev_set_default_ethtool_ops
   netif_receive_skb
   netif_receive_skb_list
-  ___pskb_trim
   rhashtable_free_and_destroy
   rhashtable_insert_slow
   rhltable_init_noprof
@@ -1840,6 +1844,8 @@
   drm_vblank_work_cancel_sync
   drm_vblank_work_init
   drm_vblank_work_schedule
+  hwmon_device_register_with_info
+  hwmon_device_unregister
   i2c_new_client_device
   i2c_unregister_device
   ida_destroy
@@ -1847,6 +1853,7 @@
   iommu_detach_device
   kstrndup
   kstrtoint_from_user
+  kstrtoll
   led_classdev_resume
   led_classdev_suspend
   mas_erase
@@ -1971,6 +1978,7 @@
 # required by pcie-tegra194.ko
   devm_phy_get
   dw_pcie_ep_cleanup
+  dw_pcie_ep_deinit
   dw_pcie_ep_init
   dw_pcie_ep_init_registers
   dw_pcie_ep_linkup
@@ -2055,7 +2063,6 @@
   csum_ipv6_magic
   dev_fetch_sw_netstats
   disable_work
-  disable_work_sync
   enable_work
   eth_validate_addr
   napi_consume_skb
@@ -2076,6 +2083,7 @@
   pci_select_bars
   pci_status_get_and_clear_errors
   phy_connect_direct
+  phy_disable_eee
   phy_disconnect
   phy_do_ioctl_running
   phy_ethtool_get_eee
@@ -2102,7 +2110,6 @@
   __phy_write_mmd
   pm_schedule_suspend
   __skb_pad
-  softnet_data
 
 # required by realtek.ko
   genphy_c45_an_config_aneg
@@ -2147,8 +2154,6 @@
   _bcd2bin
 
 # required by rtw88_usb.ko
-  usb_get_dev
-  usb_put_dev
   usb_reset_device
 
 # required by rtw89_core.ko
@@ -2259,13 +2264,13 @@
   component_master_del
   component_match_add_typed
   component_unbind_all
-  devres_destroy
   devres_find
   kobject_add
   kobject_create_and_add
   kobject_init
   kobject_put
   kobject_uevent
+  pm_runtime_get_if_active
   regcache_reg_cached
   regmap_exit
   snd_dma_alloc_dir_pages
@@ -2380,6 +2385,7 @@
 # required by spi-nor.ko
   devm_spi_mem_dirmap_create
   memory_read_from_buffer
+  object_is_on_stack
   pfn_is_map_memory
   spi_mem_adjust_op_size
   spi_mem_dirmap_read
@@ -2392,13 +2398,10 @@
   string_get_size
 
 # required by spi-tegra114.ko
-  devm_spi_register_controller
   __spi_alloc_controller
 
 # required by spi-tegra210-quad.ko
   __devm_spi_alloc_controller
-  spi_register_controller
-  spi_unregister_controller
 
 # required by stmmac-platform.ko
   device_get_phy_mode
@@ -2476,6 +2479,7 @@
   phylink_start
   phylink_stop
   phylink_suspend
+  phy_speed_to_str
   ptp_clock_event
   ptp_clock_index
   ptp_clock_register
@@ -2618,7 +2622,6 @@
   __xa_insert
 
 # required by tegra-soctherm.ko
-  thermal_of_cooling_device_register
   thermal_trip_is_bound_to_cdev
   thermal_zone_for_each_trip
   thermal_zone_get_crit_temp
@@ -2626,6 +2629,7 @@
 # required by tegra-video.ko
   fwnode_graph_get_endpoint_by_id
   fwnode_graph_get_remote_port_parent
+  kthread_stop
   media_create_pad_link
   media_device_cleanup
   media_device_init
@@ -2793,6 +2797,7 @@
   up_write
 
 # required by ucsi_ccg.ko
+  device_property_read_string
   hex2bin
   strnchr
   ucsi_create
@@ -2822,6 +2827,7 @@
   xhci_gen_setup
   xhci_hub_control
   xhci_init_driver
+  xhci_portsc_readl
   xhci_resume
   xhci_shutdown
   xhci_suspend
