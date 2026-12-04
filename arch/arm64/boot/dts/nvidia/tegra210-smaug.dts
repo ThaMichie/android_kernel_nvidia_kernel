@@ -2153,3 +2153,25 @@
 &{/gpu@57000000} {
 	#cooling-cells = <2>;
 };
+
+/*
+ * Over-current throttle: the board's NCS2202 voltage comparator drives the
+ * SoC's OC1 input (active low; pins pz5 and clk_32k_out_py5 are muxed to the
+ * SOC_THERM function above). On a droop the CPU is throttled by 75 % and the
+ * GPU to the medium level, so a heavy load on a weak battery slows down
+ * instead of browning out. Filter, count and depth as the Pixel C's own
+ * kernel configures this input.
+ */
+&soctherm {
+	throttle-cfgs {
+		oc1 {
+			nvidia,priority = <70>;
+			nvidia,polarity-active-low;
+			nvidia,count-threshold = <100>;
+			nvidia,alarm-filter = <5100000>;
+			nvidia,throttle-period-us = <0>;
+			nvidia,cpu-throt-percent = <75>;
+			nvidia,gpu-throt-level = <TEGRA_SOCTHERM_THROT_LEVEL_MED>;
+		};
+	};
+};
